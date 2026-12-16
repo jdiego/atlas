@@ -123,6 +123,8 @@ template<typename Entity, typename... Columns>
 constexpr auto make_table(std::string_view name, Columns&&... cols) -> table_t<Entity, std::remove_cvref_t<Columns>...>
 {
     static_assert((is_column<Columns> && ...), "all arguments after name must satisfy is_column");
+    static_assert((std::is_same_v<typename std::remove_cvref_t<Columns>::entity_type, Entity> && ...),
+                  "all mapped columns must belong to the table entity");
     return { name, std::tuple<std::remove_cvref_t<Columns>...>(std::forward<Columns>(cols)...)};
 }
 

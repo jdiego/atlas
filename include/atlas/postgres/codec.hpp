@@ -1,0 +1,479 @@
+#pragma once
+
+#include "atlas/pg/error.hpp"
+#include "atlas/schema/table.hpp"
+#include "atlas/schema/type_traits.hpp"
+
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <concepts>
+#include <cstdint>
+#include <expected>
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace atlas {
+
+template<typename T>
+struct postgres_codec;
+
+namespace detail {
+
+[[nodiscard]] inline auto decoding_error(std::string message) -> pg::error {
+    return pg::error{std::move(message), pg::errc::decoding_failure};
+}
+
+[[nodiscard]] inline auto required_text(std::optional<std::string_view> input, std::string_view type_name)
+    -> std::expected<std::string_view, pg::error> {
+    if (!input) {
+        return std::unexpected(decoding_error("SQL NULL cannot be decoded as " + std::string{type_name}));
+    }
+    return *input;
+}
+
+template<typename T>
+[[nodiscard]] auto decode_integral(std::optional<std::string_view> input)
+    -> std::expected<T, pg::error> {
+    auto text = required_text(input, "integer");
+    if (!text) {
+        return std::unexpected(text.error());
+    }
+
+    T parsed{};
+    const auto result = std::from_chars(text->data(), text->data() + text->size(), parsed);
+    if (result.ec != std::errc{} || result.ptr != text->data() + text->size()) {
+        return std::unexpected(decoding_error("invalid integer: " + std::string{*text}));
+    }
+    return parsed;
+}
+
+template<typename T>
+[[nodiscard]] auto encode_number(T input) -> std::expected<std::optional<std::string>, pg::error> {
+    std::array<char, 128> buffer{};
+    const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), input);
+    if (result.ec != std::errc{}) {
+        return std::unexpected(
+            pg::error{"value cannot be encoded as a PostgreSQL text parameter", pg::errc::invalid_argument});
+    }
+    return std::optional<std::string>{std::string{buffer.data(), result.ptr}};
+}
+
+[[nodiscard]] inline auto parse_decimal(std::string_view text, std::size_t offset, std::size_t count)
+    -> std::optional<int> {
+    if (offset + count > text.size()) {
+        return std::nullopt;
+    }
+    int parsed{};
+    const auto first = text.data() + offset;
+    const auto last = first + count;
+    const auto result = std::from_chars(first, last, parsed);
+    if (result.ec != std::errc{} || result.ptr != last) {
+        return std::nullopt;
+    }
+    return parsed;
+}
+
+[[nodiscard]] inline auto decode_timestamp(std::string_view text)
+    -> std::expected<std::chrono::system_clock::time_point, pg::error> {
+    if (text.size() < 19 || text[4] != '-' || text[7] != '-' ||
+        (text[10] != 'T' && text[10] != ' ') || text[13] != ':' || text[16] != ':') {
+        return std::unexpected(decoding_error("invalid PostgreSQL timestamp: " + std::string{text}));
+    }
+
+    const auto year_value = parse_decimal(text, 0, 4);
+    const auto month_value = parse_decimal(text, 5, 2);
+    const auto day_value = parse_decimal(text, 8, 2);
+    const auto hour_value = parse_decimal(text, 11, 2);
+    const auto minute_value = parse_decimal(text, 14, 2);
+    const auto second_value = parse_decimal(text, 17, 2);
+    if (!year_value || !month_value || !day_value || !hour_value || !minute_value || !second_value ||
+        *hour_value > 23 || *minute_value > 59 || *second_value > 60) {
+        return std::unexpected(decoding_error("invalid PostgreSQL timestamp: " + std::string{text}));
+    }
+
+    const std::chrono::year_month_day date{
+        std::chrono::year{*year_value}, std::chrono::month{static_cast<unsigned>(*month_value)},
+        std::chrono::day{static_cast<unsigned>(*day_value)}};
+    if (!date.ok()) {
+        return std::unexpected(decoding_error("invalid PostgreSQL timestamp date: " + std::string{text}));
+    }
+
+    std::size_t cursor = 19;
+    std::int64_t fractional_nanoseconds = 0;
+    if (cursor < text.size() && text[cursor] == '.') {
+        ++cursor;
+        std::size_t digits = 0;
+        while (cursor < text.size() && text[cursor] >= '0' && text[cursor] <= '9') {
+            if (digits < 9) {
+                fractional_nanoseconds = fractional_nanoseconds * 10 + (text[cursor] - '0');
+                ++digits;
+            }
+            ++cursor;
+        }
+        while (digits < 9) {
+            fractional_nanoseconds *= 10;
+            ++digits;
+        }
+    }
+
+    int offset_minutes = 0;
+    if (cursor < text.size() && text[cursor] != 'Z' && text[cursor] != 'z') {
+        const char sign = text[cursor];
+        if (sign != '+' && sign != '-') {
+            return std::unexpected(decoding_error("invalid PostgreSQL timestamp zone: " + std::string{text}));
+        }
+        ++cursor;
+        const auto zone_hour = parse_decimal(text, cursor, 2);
+        if (!zone_hour) {
+            return std::unexpected(decoding_error("invalid PostgreSQL timestamp zone: " + std::string{text}));
+        }
+        cursor += 2;
+        int zone_minute = 0;
+        if (cursor < text.size() && text[cursor] == ':') {
+            ++cursor;
+            const auto parsed_minute = parse_decimal(text, cursor, 2);
+            if (!parsed_minute) {
+                return std::unexpected(decoding_error("invalid PostgreSQL timestamp zone: " + std::string{text}));
+            }
+            zone_minute = *parsed_minute;
+            cursor += 2;
+        }
+        if (*zone_hour > 23 || zone_minute > 59) {
+            return std::unexpected(decoding_error("invalid PostgreSQL timestamp zone: " + std::string{text}));
+        }
+        offset_minutes = (*zone_hour * 60 + zone_minute) * (sign == '+' ? 1 : -1);
+    } else if (cursor < text.size()) {
+        ++cursor;
+    }
+
+    if (cursor != text.size()) {
+        return std::unexpected(decoding_error("invalid trailing timestamp data: " + std::string{text}));
+    }
+
+    using namespace std::chrono;
+    const auto local = sys_days{date} + hours{*hour_value} + minutes{*minute_value} +
+                       seconds{*second_value} + nanoseconds{fractional_nanoseconds};
+    const auto utc = local - minutes{offset_minutes};
+    return system_clock::time_point{duration_cast<system_clock::duration>(utc.time_since_epoch())};
+}
+
+template<typename Result>
+[[nodiscard]] auto result_cell(const Result &result, std::size_t row, std::size_t column)
+    -> std::expected<std::optional<std::string_view>, pg::error> {
+    auto cell = result.get(row, column);
+    if constexpr (requires { cell.error(); }) {
+        if (!cell) {
+            return std::unexpected(cell.error());
+        }
+        return *cell;
+    } else {
+        return cell;
+    }
+}
+
+} // namespace detail
+
+template<std::integral T>
+    requires(!std::same_as<T, bool>)
+struct postgres_codec<T> {
+    [[nodiscard]] static auto encode(T input) -> std::expected<std::optional<std::string>, pg::error> {
+        return detail::encode_number(input);
+    }
+
+    [[nodiscard]] static auto decode(std::optional<std::string_view> input) -> std::expected<T, pg::error> {
+        return detail::decode_integral<T>(input);
+    }
+};
+
+template<std::floating_point T>
+struct postgres_codec<T> {
+    [[nodiscard]] static auto encode(T input) -> std::expected<std::optional<std::string>, pg::error> {
+        if (!std::isfinite(input)) {
+            return std::optional<std::string>{std::isnan(input) ? "NaN" : (input < 0 ? "-Infinity" : "Infinity")};
+        }
+        return detail::encode_number(input);
+    }
+
+    [[nodiscard]] static auto decode(std::optional<std::string_view> input) -> std::expected<T, pg::error> {
+        auto text = detail::required_text(input, "floating-point value");
+        if (!text) {
+            return std::unexpected(text.error());
+        }
+        T parsed{};
+        const auto result = std::from_chars(text->data(), text->data() + text->size(), parsed);
+        if (result.ec != std::errc{} || result.ptr != text->data() + text->size()) {
+            return std::unexpected(detail::decoding_error("invalid floating-point value: " + std::string{*text}));
+        }
+        return parsed;
+    }
+};
+
+template<>
+struct postgres_codec<bool> {
+    [[nodiscard]] static auto encode(bool input) -> std::expected<std::optional<std::string>, pg::error> {
+        return std::optional<std::string>{input ? "t" : "f"};
+    }
+
+    [[nodiscard]] static auto decode(std::optional<std::string_view> input) -> std::expected<bool, pg::error> {
+        auto text = detail::required_text(input, "boolean");
+        if (!text) {
+            return std::unexpected(text.error());
+        }
+        if (*text == "t" || *text == "true" || *text == "1") {
+            return true;
+        }
+        if (*text == "f" || *text == "false" || *text == "0") {
+            return false;
+        }
+        return std::unexpected(detail::decoding_error("invalid boolean: " + std::string{*text}));
+    }
+};
+
+template<>
+struct postgres_codec<std::string> {
+    [[nodiscard]] static auto encode(const std::string &input)
+        -> std::expected<std::optional<std::string>, pg::error> {
+        if (input.find('\0') != std::string::npos) {
+            return std::unexpected(
+                pg::error{"text parameter contains an embedded NUL byte", pg::errc::invalid_argument});
+        }
+        return std::optional<std::string>{input};
+    }
+
+    [[nodiscard]] static auto decode(std::optional<std::string_view> input)
+        -> std::expected<std::string, pg::error> {
+        auto text = detail::required_text(input, "string");
+        if (!text) {
+            return std::unexpected(text.error());
+        }
+        return std::string{*text};
+    }
+};
+
+template<>
+struct postgres_codec<std::string_view> {
+    [[nodiscard]] static auto encode(std::string_view input)
+        -> std::expected<std::optional<std::string>, pg::error> {
+        if (input.find('\0') != std::string_view::npos) {
+            return std::unexpected(
+                pg::error{"text parameter contains an embedded NUL byte", pg::errc::invalid_argument});
+        }
+        return std::optional<std::string>{std::string{input}};
+    }
+};
+
+template<typename T>
+struct postgres_codec<std::optional<T>> {
+    [[nodiscard]] static auto encode(const std::optional<T> &input)
+        -> std::expected<std::optional<std::string>, pg::error> {
+        if (!input) {
+            return std::optional<std::string>{};
+        }
+        return postgres_codec<T>::encode(*input);
+    }
+
+    [[nodiscard]] static auto decode(std::optional<std::string_view> input)
+        -> std::expected<std::optional<T>, pg::error> {
+        if (!input) {
+            return std::optional<T>{};
+        }
+        auto decoded = postgres_codec<T>::decode(input);
+        if (!decoded) {
+            return std::unexpected(decoded.error());
+        }
+        return std::optional<T>{std::move(*decoded)};
+    }
+};
+
+template<>
+struct postgres_codec<pg_uuid> {
+    [[nodiscard]] static auto encode(const pg_uuid &input)
+        -> std::expected<std::optional<std::string>, pg::error> {
+        const auto &b = input.bytes;
+        return std::optional<std::string>{std::format(
+            "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13],
+            b[14], b[15])};
+    }
+
+    [[nodiscard]] static auto decode(std::optional<std::string_view> input) -> std::expected<pg_uuid, pg::error> {
+        auto text = detail::required_text(input, "UUID");
+        if (!text) {
+            return std::unexpected(text.error());
+        }
+        if (text->size() != 36 || (*text)[8] != '-' || (*text)[13] != '-' || (*text)[18] != '-' ||
+            (*text)[23] != '-') {
+            return std::unexpected(detail::decoding_error("invalid UUID: " + std::string{*text}));
+        }
+
+        pg_uuid output{};
+        std::size_t byte = 0;
+        for (std::size_t cursor = 0; cursor < text->size();) {
+            if ((*text)[cursor] == '-') {
+                ++cursor;
+                continue;
+            }
+            unsigned value{};
+            const auto result = std::from_chars(text->data() + cursor, text->data() + cursor + 2, value, 16);
+            if (result.ec != std::errc{} || result.ptr != text->data() + cursor + 2 || byte >= output.bytes.size()) {
+                return std::unexpected(detail::decoding_error("invalid UUID: " + std::string{*text}));
+            }
+            output.bytes[byte++] = static_cast<std::uint8_t>(value);
+            cursor += 2;
+        }
+        if (byte != output.bytes.size()) {
+            return std::unexpected(detail::decoding_error("invalid UUID: " + std::string{*text}));
+        }
+        return output;
+    }
+};
+
+template<>
+struct postgres_codec<std::vector<std::uint8_t>> {
+    [[nodiscard]] static auto encode(const std::vector<std::uint8_t> &input)
+        -> std::expected<std::optional<std::string>, pg::error> {
+        std::string output{"\\x"};
+        output.reserve(2 + input.size() * 2);
+        for (const auto byte : input) {
+            output += std::format("{:02x}", byte);
+        }
+        return std::optional<std::string>{std::move(output)};
+    }
+
+    [[nodiscard]] static auto decode(std::optional<std::string_view> input)
+        -> std::expected<std::vector<std::uint8_t>, pg::error> {
+        auto text = detail::required_text(input, "bytea");
+        if (!text) {
+            return std::unexpected(text.error());
+        }
+        if (text->starts_with("\\x")) {
+            text->remove_prefix(2);
+        }
+        if (text->size() % 2 != 0) {
+            return std::unexpected(detail::decoding_error("invalid hex bytea"));
+        }
+        std::vector<std::uint8_t> output;
+        output.reserve(text->size() / 2);
+        for (std::size_t cursor = 0; cursor < text->size(); cursor += 2) {
+            unsigned value{};
+            const auto result = std::from_chars(text->data() + cursor, text->data() + cursor + 2, value, 16);
+            if (result.ec != std::errc{} || result.ptr != text->data() + cursor + 2) {
+                return std::unexpected(detail::decoding_error("invalid hex bytea"));
+            }
+            output.push_back(static_cast<std::uint8_t>(value));
+        }
+        return output;
+    }
+};
+
+template<>
+struct postgres_codec<std::chrono::system_clock::time_point> {
+    [[nodiscard]] static auto encode(const std::chrono::system_clock::time_point &input)
+        -> std::expected<std::optional<std::string>, pg::error> {
+        using namespace std::chrono;
+        // PostgreSQL timestamps store microseconds; anything coarser loses data.
+        const auto microseconds_value = floor<microseconds>(input);
+        const auto day_point = floor<days>(microseconds_value);
+        const year_month_day date{day_point};
+        const hh_mm_ss time{microseconds_value - day_point};
+        return std::optional<std::string>{std::format(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:06}Z", static_cast<int>(date.year()),
+            static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day()), time.hours().count(),
+            time.minutes().count(), time.seconds().count(), time.subseconds().count())};
+    }
+
+    [[nodiscard]] static auto decode(std::optional<std::string_view> input)
+        -> std::expected<std::chrono::system_clock::time_point, pg::error> {
+        auto text = detail::required_text(input, "timestamp");
+        if (!text) {
+            return std::unexpected(text.error());
+        }
+        return detail::decode_timestamp(*text);
+    }
+};
+
+template<typename T>
+    requires std::is_enum_v<T>
+struct postgres_codec<T> {
+    using underlying_type = std::underlying_type_t<T>;
+
+    [[nodiscard]] static auto encode(T input) -> std::expected<std::optional<std::string>, pg::error> {
+        return postgres_codec<underlying_type>::encode(static_cast<underlying_type>(input));
+    }
+
+    [[nodiscard]] static auto decode(std::optional<std::string_view> input) -> std::expected<T, pg::error> {
+        auto value = postgres_codec<underlying_type>::decode(input);
+        if (!value) {
+            return std::unexpected(value.error());
+        }
+        return static_cast<T>(*value);
+    }
+};
+
+template<typename T>
+concept postgres_parameter = requires(const std::remove_cvref_t<T> &input) {
+    { postgres_codec<std::remove_cvref_t<T>>::encode(input) }
+        -> std::same_as<std::expected<std::optional<std::string>, pg::error>>;
+};
+
+template<typename T>
+concept postgres_result = requires(std::optional<std::string_view> input) {
+    { postgres_codec<std::remove_cvref_t<T>>::decode(input) }
+        -> std::same_as<std::expected<std::remove_cvref_t<T>, pg::error>>;
+};
+
+template<postgres_parameter T>
+[[nodiscard]] auto encode_parameter(const T &input)
+    -> std::expected<std::optional<std::string>, pg::error> {
+    return postgres_codec<std::remove_cvref_t<T>>::encode(input);
+}
+
+template<postgres_result T>
+[[nodiscard]] auto decode_value(std::optional<std::string_view> input)
+    -> std::expected<std::remove_cvref_t<T>, pg::error> {
+    return postgres_codec<std::remove_cvref_t<T>>::decode(input);
+}
+
+template<typename Entity, typename Result, typename... Columns>
+[[nodiscard]] auto decode_row(const Result &result, std::size_t row, const table_t<Entity, Columns...> &table)
+    -> std::expected<Entity, pg::error> {
+    Entity entity{};
+    std::optional<pg::error> failure;
+    std::size_t column_index = 0;
+
+    table.for_each_column([&](const auto &column) {
+        const auto current_index = column_index++;
+        if (failure) {
+            return;
+        }
+
+        using member_type = typename std::remove_cvref_t<decltype(column)>::member_type;
+        static_assert(postgres_result<member_type>, "mapped member type has no PostgreSQL result codec");
+
+        auto cell = detail::result_cell(result, row, current_index);
+        if (!cell) {
+            failure = cell.error();
+            return;
+        }
+        auto decoded = decode_value<member_type>(*cell);
+        if (!decoded) {
+            failure = decoded.error();
+            return;
+        }
+        column.set(entity, std::move(*decoded));
+    });
+
+    if (failure) {
+        return std::unexpected(std::move(*failure));
+    }
+    return entity;
+}
+
+} // namespace atlas

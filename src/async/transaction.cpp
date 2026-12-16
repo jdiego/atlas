@@ -1,5 +1,6 @@
 #include "atlas/async/transaction.hpp"
 #include "atlas/async/pool.hpp"
+#include "atlas/schema/identifier.hpp"
 
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/detached.hpp>
@@ -27,7 +28,7 @@ asio::awaitable<void> rollback_connection(pool_connection conn) {
 // doubled) keeps any caller-supplied name from escaping into SQL syntax.
 // Quoting also makes the name case-sensitive — savepoint(), rollback_to() and
 // release_savepoint() all quote, so they stay consistent with each other.
-[[nodiscard]] auto quote_identifier(std::string_view name) -> std::expected<std::string, pg::error> {
+[[nodiscard]] auto quote_savepoint_name(std::string_view name) -> std::expected<std::string, pg::error> {
     if (name.empty()) {
         return std::unexpected(pg::error{"savepoint name must not be empty", pg::errc::invalid_argument});
     }
@@ -35,23 +36,13 @@ asio::awaitable<void> rollback_connection(pool_connection conn) {
         return std::unexpected(pg::error{"savepoint name must not contain a null byte", pg::errc::invalid_argument});
     }
 
-    std::string quoted;
-    quoted.reserve(name.size() + 2);
-    quoted.push_back('"');
-    for (const char c : name) {
-        if (c == '"') {
-            quoted.push_back('"');
-        }
-        quoted.push_back(c);
-    }
-    quoted.push_back('"');
-    return quoted;
+    return detail::quote_identifier(name);
 }
 
 // Runs a savepoint statement of the form "<verb> <quoted name>".
 [[nodiscard]] auto savepoint_command(pool_connection &conn, std::string_view verb, std::string_view name)
     -> asio::awaitable<std::expected<void, pg::error>> {
-    auto quoted = quote_identifier(name);
+    auto quoted = quote_savepoint_name(name);
     if (!quoted) {
         co_return std::unexpected(quoted.error());
     }

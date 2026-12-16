@@ -4,6 +4,7 @@
 #include "async/detail/result_status.hpp"
 #include "atlas/pg/error.hpp"
 #include "atlas/pg/result.hpp"
+#include "pg/detail/result_error.hpp"
 #include "pg/detail/result_handle_adopter.hpp"
 #include <boost/asio/as_tuple.hpp>
 #include <boost/asio/use_awaitable.hpp>
@@ -516,7 +517,7 @@ pg_expected<pg::result> async_connection::wrap_result(PGresult *raw) {
      *   - Must PQclear(raw) in all error paths to avoid memory leaks.
      *
      * Hint:
-     *   See src/pg/connection.cpp make_result_error() for the Phase 1 pattern.
+     *   pg::detail::make_result_error() builds the error shared with pg::connection.
      *   pg::detail::result_handle_adopter is declared as a friend of pg::result.
      */
     if (raw == nullptr) {
@@ -535,10 +536,7 @@ pg_expected<pg::result> async_connection::wrap_result(PGresult *raw) {
             pg::error{"COPY protocol is not supported by async_connection", pg::errc::invalid_state});
     }
 
-    const char *sqlstate = PQresultErrorField(result_handle.get(), PG_DIAG_SQLSTATE);
-    std::string msg = PQresultErrorMessage(result_handle.get());
-    pg::errc code = sqlstate ? pg::sqlstate_to_errc(sqlstate) : pg::errc::unknown;
-    return std::unexpected(pg::error{std::move(msg), sqlstate ? std::string(sqlstate) : "", code});
+    return std::unexpected(pg::detail::make_result_error(result_handle.get()));
 }
 
 } // namespace atlas

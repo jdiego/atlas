@@ -165,7 +165,7 @@ ut::suite<"query/join"> join_suite = [] {
                        .inner_join<Post>(atlas::eq(&Post::user_id, &User::id));
         auto sql = q.to_sql(db);
 
-        expect(sql == "SELECT u.name, p.title FROM users u INNER JOIN posts p ON p.user_id = u.id");
+        expect(sql == R"(SELECT u."name", p."title" FROM "users" u INNER JOIN "posts" p ON p."user_id" = u."id")");
     };
 
     "LEFT JOIN produces LEFT JOIN keyword"_test = [] {
@@ -188,7 +188,7 @@ ut::suite<"query/join"> join_suite = [] {
         auto prm  = q.params(db);
 
         expect(sql.find("INNER JOIN") != std::string::npos);
-        expect(sql.find("WHERE u.id = $1") != std::string::npos);
+        expect(sql.find(R"(WHERE u."id" = $1)") != std::string::npos);
         expect(prm == std::vector<std::string>{"5"});
     };
 
@@ -204,7 +204,7 @@ ut::suite<"query/join"> join_suite = [] {
         auto sql = q.to_sql(db);
         auto prm = q.params(db);
 
-        expect(sql == "SELECT u.name, p.title FROM users u INNER JOIN posts p ON (p.user_id = u.id AND p.id > $1) WHERE u.name = $2");
+        expect(sql == R"(SELECT u."name", p."title" FROM "users" u INNER JOIN "posts" p ON (p."user_id" = u."id" AND p."id" > $1) WHERE u."name" = $2)");
         expect(prm == std::vector<std::string>{"10", "Alice"});
     };
 };

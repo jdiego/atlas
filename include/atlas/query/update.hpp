@@ -145,13 +145,13 @@ struct update_query_impl {
                 set_list += ", ";
             }
 
-            set_list += table.find_column(clause.col.ptr).name;
+            set_list += detail::quote_identifier(table.find_column(clause.col.ptr).name);
             set_list += " = ";
             set_list += std::move(placeholder);
             first = false;
         });
 
-        std::string sql = "UPDATE " + std::string(table.name) + " SET " + set_list;
+        std::string sql = "UPDATE " + detail::quote_table_name(table.name) + " SET " + set_list;
         // Optional WHERE clause
         if constexpr (!std::is_same_v<WherePred, std::monostate>) {
             sql += " WHERE " + detail::serialize_delete_predicate(where_pred, db, ctx);

@@ -116,7 +116,7 @@ ut::suite<"query/insert"> insert_suite = [] {
         auto sql = q.to_sql(db);
         auto prm = q.params(db);
 
-        expect(sql == "INSERT INTO users (id, name, email, age) VALUES ($1, $2, $3, $4)");
+        expect(sql == R"(INSERT INTO "users" ("id", "name", "email", "age") VALUES ($1, $2, $3, $4))");
         expect(prm == std::vector<std::string>{"1", "Alice", "alice@corp.com", "30"});
     };
 
@@ -124,7 +124,7 @@ ut::suite<"query/insert"> insert_suite = [] {
         auto db = make_db();
         User empty{};
         auto q   = atlas::insert<User>().value(empty);
-        expect(q.to_sql(db) == "INSERT INTO users (id, name, email, age) VALUES ($1, $2, $3, $4)");
+        expect(q.to_sql(db) == R"(INSERT INTO "users" ("id", "name", "email", "age") VALUES ($1, $2, $3, $4))");
         auto prm = q.params(db);
 
         expect(prm.size() == 4_u);
@@ -146,7 +146,7 @@ ut::suite<"query/insert"> insert_suite = [] {
         auto sql = q.to_sql(db);
         auto prm = q.params(db);
 
-        expect(sql == "INSERT INTO users (name, email) VALUES ($1, $2)");
+        expect(sql == R"(INSERT INTO "users" ("name", "email") VALUES ($1, $2))");
         expect(prm == std::vector<std::string>{"Bob", "bob@corp.com"});
     };
 
@@ -156,7 +156,7 @@ ut::suite<"query/insert"> insert_suite = [] {
         auto sql = q.to_sql(db);
         auto prm = q.params(db);
 
-        expect(sql == "INSERT INTO users (name) VALUES ($1)");
+        expect(sql == R"(INSERT INTO "users" ("name") VALUES ($1))");
         expect(prm.size() == 1_u);
         expect(prm[0] == "Anon");
     };

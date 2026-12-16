@@ -184,7 +184,7 @@ struct insert_query_impl {
                 vals += ", ";
             }
 
-            cols += col_name;
+            cols += detail::quote_identifier(col_name);
             vals += ctx.next_param(std::move(value));
             first = false;
         };
@@ -213,7 +213,7 @@ struct insert_query_impl {
         }
 
         // Step 3 — Build "INSERT INTO <table> (<cols>) VALUES (<params>)".
-        return "INSERT INTO " + std::string(table.name) + " (" + cols + ") VALUES (" + vals + ")";
+        return "INSERT INTO " + detail::quote_table_name(table.name) + " (" + cols + ") VALUES (" + vals + ")";
     }
 
     // -----------------------------------------------------------------------

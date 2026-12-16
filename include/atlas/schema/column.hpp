@@ -46,6 +46,7 @@ template<typename Entity,
          typename MemberPtr,
          typename... Constraints>
 struct column_t {
+    using entity_type = Entity;
     using member_type = typename detail::member_ptr_traits<MemberPtr>::type;
 
     std::string_view           name;

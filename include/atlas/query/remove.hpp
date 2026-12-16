@@ -31,7 +31,7 @@ template <typename Entity, typename T, typename Tag, typename... Tables>
     const storage_t<Tables...>& db
 ){
     const auto& table = db.template get_table<Entity>();
-    return std::string(table.find_column(ref.ptr).name);
+    return quote_identifier(table.find_column(ref.ptr).name);
 }
 
 template <bool EmitSql, typename Rhs, typename... Tables>
@@ -267,7 +267,7 @@ struct remove_query {
          *
          */
         const auto& table = db.template get_table<Entity>();
-        std::string sql = "DELETE FROM " + std::string(table.name);
+        std::string sql = "DELETE FROM " + detail::quote_table_name(table.name);
         if constexpr (!std::is_same_v<Predicate, std::monostate>) {
             serialize_context ctx{};
             sql += " WHERE " + detail::serialize_delete_predicate(where_pred, db, ctx);
