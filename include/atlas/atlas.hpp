@@ -9,6 +9,7 @@
 #include "atlas/query/select.hpp"
 #include "atlas/query/update.hpp"
 #include "atlas/runtime/database.hpp"
+#include "atlas/runtime/select.hpp"
 #include "atlas/runtime/session.hpp"
 #include "atlas/schema/ddl.hpp"
 #include "atlas/schema/mapping.hpp"
