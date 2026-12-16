@@ -11,18 +11,17 @@
 // SetClauses accumulates detail::set_clause<ColRef, Lit> nodes as .set()
 // is called; WherePred is std::monostate until .where() is called.
 
+#include <expected>
 #include <string>
 #include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
-#include <vector>
 
 #include "atlas/detail/type_utils.hpp"
 #include "atlas/query/expr.hpp"
 #include "atlas/query/insert.hpp"
 #include "atlas/query/predicate.hpp"
-#include "atlas/query/remove.hpp"
 #include "atlas/query/sql_serialize.hpp"
 #include "atlas/schema/storage.hpp"
 
@@ -80,19 +79,15 @@ struct update_query_impl {
     // -----------------------------------------------------------------------
     template<typename Predicate> 
     requires is_predicate<Predicate>
-    auto where(Predicate&& pred) && -> update_query_impl<Entity, SetClauses, std::remove_cvref_t<Predicate>>
+    auto where(Predicate&& pred) && -> update_query_impl<Entity, SetClauses, detail::combined_predicate_t<WherePred, Predicate>>
     {
         /*
          * What this function does:
-         *   Attaches a WHERE predicate to the UPDATE.  Replaces any existing
-         *   predicate (updating without WHERE updates all rows — log a warning
-         *   in the serialiser if WherePred is std::monostate).
+         *   Attaches a WHERE predicate to the UPDATE. Calling it again narrows
+         *   the statement: both predicates must hold.
          *
          * Preconditions:
          *   - pred must satisfy is_predicate<Predicate>.
-         *
-         * Postconditions:
-         *   - WherePred == std::remove_cvref_t<Predicate> in the returned query.
          *
          * Pitfalls:
          *   - Omitting .where() produces "UPDATE … SET … " with no WHERE clause,
@@ -102,105 +97,65 @@ struct update_query_impl {
          */
         return {
             std::move(set_clauses),
-            std::forward<Predicate>(pred)
+            detail::combine_predicates(std::move(where_pred), std::forward<Predicate>(pred))
         };
     }
 
     // -----------------------------------------------------------------------
-    // .to_sql(db)
+    // .to_command(db), .to_sql(db), .params(db)
     // -----------------------------------------------------------------------
+    // Renders the query once. Fails when it names an unmapped member or holds a
+    // value that its codec cannot encode.
     template<typename... Tables>
-    [[nodiscard]] std::string to_sql(const storage_t<Tables...>& db) const
-    {
-        /*
-         * Serialises the UPDATE query to a parameterised SQL string.
-         *
-         * Key types involved:
-         *   - serialize_context (sql_serialize.hpp): manages $N counter.
-         *   - serialize_column_ref: resolves column name from column_ref.
-         *   - detail::serialize_value<T>: converts literal value to string.
-         *
-         * Preconditions:
-         *   - At least one .set() must have been called.
-         *
-         * Postconditions:
-         *   - The returned string is a valid PostgreSQL UPDATE statement with
-         *     $N placeholders.
-         *
-         * Pitfalls:
-         *   - Column references in SET clauses must be resolved without a table
-         *     alias: UPDATE does not use "u.name" — use only "name".
-         *
-         */
+    [[nodiscard]] auto to_command(const storage_t<Tables...> &db) const -> std::expected<sql_command, pg::error> {
+        serialize_context ctx{.columns = column_style::bare};
+        auto sql = render(db, ctx);
+        return detail::finish_command(std::move(sql), std::move(ctx));
+    }
+
+    // The SQL alone, for inspection. Prefer to_command(), which reports errors.
+    template<typename... Tables>
+    [[nodiscard]] auto to_sql(const storage_t<Tables...> &db) const -> std::string {
+        serialize_context ctx{.columns = column_style::bare};
+        return render(db, ctx);
+    }
+
+    // The parameters behind $1, $2, … in the order to_command() numbers them.
+    template<typename... Tables>
+    [[nodiscard]] auto params(const storage_t<Tables...> &db) const -> std::expected<sql_parameters, pg::error> {
+        return detail::command_parameters(to_command(db));
+    }
+
+private:
+    template<typename... Tables>
+    [[nodiscard]] auto render(const storage_t<Tables...> &db, serialize_context &ctx) const -> std::string {
         static_assert(std::tuple_size_v<SetClauses> > 0, "update_query::to_sql() requires at least one .set() call");
 
         const auto& table = db.template get_table<Entity>();
 
-        serialize_context ctx{};
         std::string set_list;
         bool first = true;
+        std::apply([&](const auto&... clauses) {
+            auto append_clause = [&](const auto& clause) {
+                if (!first) {
+                    set_list += ", ";
+                }
+                set_list += serialize_column_ref(clause.col, db, ctx);
+                set_list += " = ";
+                set_list += ctx.bind(clause.val.value);
+                first = false;
+            };
 
-        bind_set_clauses(ctx, [&](const auto& clause, std::string placeholder) {
-            if (!first) {
-                set_list += ", ";
-            }
-
-            set_list += detail::quote_identifier(table.find_column(clause.col.ptr).name);
-            set_list += " = ";
-            set_list += std::move(placeholder);
-            first = false;
-        });
+            (append_clause(clauses), ...);
+        }, set_clauses);
 
         std::string sql = "UPDATE " + detail::quote_table_name(table.name) + " SET " + set_list;
         // Optional WHERE clause
         if constexpr (!std::is_same_v<WherePred, std::monostate>) {
-            sql += " WHERE " + detail::serialize_delete_predicate(where_pred, db, ctx);
+            sql += " WHERE " + serialize_predicate(where_pred, db, ctx);
         }
 
         return sql;
-    }
-
-    // -----------------------------------------------------------------------
-    // .params(db)
-    // -----------------------------------------------------------------------
-    template<typename... Tables>
-    [[nodiscard]] std::vector<std::string> params(const storage_t<Tables...>&) const
-    {
-        /*
-         * Returns the parameter list corresponding to the generated SQL.
-         * Guarantees:
-         *   - Ordering matches placeholder numbering ($1, $2, ...).
-         *   - Includes both SET values and WHERE predicate values.
-         * db is accepted for API symmetry with to_sql(db); not used here
-         * because all values are literals stored in the builder.
-         */
-        serialize_context ctx{};
-        bind_set_clauses(ctx, [](const auto&, std::string) {});
-
-        if constexpr (!std::is_same_v<WherePred, std::monostate>) {
-            detail::collect_predicate_params(where_pred, ctx);
-        }
-
-        return std::move(ctx.params);
-    }
-
-private:
-    /*
-    * Iterates over all SET clauses, binding each value into the context
-    * and invoking the provided callback with the generated placeholder.
-    * This centralizes parameter ordering logic to ensure consistency
-    * between SQL generation and parameter extraction.
-    */
-    template<typename F>
-    void bind_set_clauses(serialize_context& ctx, F&& on_clause) const
-    {
-        std::apply([&](const auto&... clauses) {
-            auto bind_clause = [&](const auto& clause) {
-                on_clause(clause, ctx.next_param(detail::serialize_value(clause.val.value)));
-            };
-
-            (bind_clause(clauses), ...);
-        }, set_clauses);
     }
 };
 

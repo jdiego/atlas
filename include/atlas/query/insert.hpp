@@ -16,17 +16,16 @@
 // Both modes share insert_query_impl; the SetClauses template parameter
 // accumulates (column_ref, literal) pairs as .set() is called.
 
+#include <expected>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <tuple>
 #include <type_traits>
-#include <vector>
+#include <utility>
 
 #include "atlas/detail/type_utils.hpp"
 #include "atlas/query/expr.hpp"
 #include "atlas/query/sql_serialize.hpp"
-#include "atlas/schema/serde.hpp"
 #include "atlas/schema/storage.hpp"
 
 namespace atlas {
@@ -83,10 +82,6 @@ struct insert_query_impl {
          *   Stores the entity and marks the query for full-object serialisation.
          *   to_sql will serialise the stored entity using the table column order.
          *
-         * Key types involved:
-         *   - detail::serialize_value<T>: converts each mapped field into its
-         *     PostgreSQL text representation.
-         *
          * Preconditions:
          *   - .value() and .set() are mutually exclusive; do not call both.
          *
@@ -137,106 +132,59 @@ struct insert_query_impl {
     }
 
     // -----------------------------------------------------------------------
-    // .to_sql(db)
+    // .to_command(db), .to_sql(db), .params(db)
     // -----------------------------------------------------------------------
+    // Renders the query once. Fails when it names an unmapped member or holds a
+    // value that its codec cannot encode.
     template<typename... Tables>
-    [[nodiscard]] std::string to_sql(const storage_t<Tables...>& db) const
-    {
-        /*
-         * IMPLEMENTATION GUIDE:
-         *
-         * What this function does:
-         *   Serialises the INSERT query to a parameterised SQL string.
-         *
-         *
-         * Key types involved:
-         *   - serialize_context: accumulates $N params (sql_serialize.hpp).
-         *   - detail::serialize_value<T>: converts each bound value to text.
-         *   - table.for_each_column(): resolves column names in partial mode.
-         *
-         * Preconditions:
-         *   - Either .value() or at least one .set() must have been called.
-         *   - Entity must be registered in db.
-         *
-         * Postconditions:
-         *   - The SQL string contains no embedded values; all appear as $N.
-         *   - params() returns values in the same $N order.
-         *
-         * Pitfalls:
-         *   - Full-object parameter order must follow table.for_each_column().
-         *   - Partial mode: only explicitly set columns appear; DEFAULT applies
-         *     to omitted columns.
-         *
-         * Hint:
-         *   Use serialize_context as the single source of placeholder numbering.
-         */
+    [[nodiscard]] auto to_command(const storage_t<Tables...> &db) const -> std::expected<sql_command, pg::error> {
+        serialize_context ctx{.columns = column_style::bare};
+        auto sql = render(db, ctx);
+        return detail::finish_command(std::move(sql), std::move(ctx));
+    }
 
-        // Step 1 — Resolve the table via db.get_table<Entity>().
+    // The SQL alone, for inspection. Prefer to_command(), which reports errors.
+    template<typename... Tables>
+    [[nodiscard]] auto to_sql(const storage_t<Tables...> &db) const -> std::string {
+        serialize_context ctx{.columns = column_style::bare};
+        return render(db, ctx);
+    }
+
+    // The parameters behind $1, $2, … in the order to_command() numbers them.
+    template<typename... Tables>
+    [[nodiscard]] auto params(const storage_t<Tables...> &db) const -> std::expected<sql_parameters, pg::error> {
+        return detail::command_parameters(to_command(db));
+    }
+
+private:
+    template<typename... Tables>
+    [[nodiscard]] auto render(const storage_t<Tables...> &db, serialize_context &ctx) const -> std::string {
         const auto& table = db.template get_table<Entity>();
 
-        serialize_context ctx{};
         std::string cols;
         std::string vals;
         bool first = true;
-        auto append_binding = [&](std::string_view col_name, std::string value) {
+        auto append_binding = [&](const std::string& column, const auto& value) {
             if (!first) {
                 cols += ", ";
                 vals += ", ";
             }
-
-            cols += detail::quote_identifier(col_name);
-            vals += ctx.next_param(std::move(value));
+            cols += column;
+            vals += ctx.bind(value);
             first = false;
         };
 
-        //Step 2 — Determine the column list and VALUES placeholder list:
         if (full_object_mode) {
-            // Full-object mode: iterate all columns via table.for_each_column()
-            // and append each value through serialize_context::next_param().
             table.for_each_column([&](const auto& col) {
-                append_binding(col.name, detail::serialize_value(col.get(*entity_val)));
+                append_binding(detail::quote_identifier(col.name), col.get(*entity_val));
             });
-        } 
-        else {
-            //Partial mode: iterate SetClauses via std::apply and append
-            // each literal through serialize_context::next_param().
-            if constexpr (std::tuple_size_v<SetClauses> > 0) {
-                std::apply([&](const auto&... clauses) {
-                    auto append_clause = [&](const auto& clause) {
-                        append_binding(table.find_column(clause.col.ptr).name,
-                                       detail::serialize_value(clause.val.value));
-                    };
-
-                    (append_clause(clauses), ...);
-                }, set_clauses);
-            }
+        } else {
+            std::apply([&](const auto&... clauses) {
+                (append_binding(serialize_column_ref(clauses.col, db, ctx), clauses.val.value), ...);
+            }, set_clauses);
         }
 
-        // Step 3 — Build "INSERT INTO <table> (<cols>) VALUES (<params>)".
         return "INSERT INTO " + detail::quote_table_name(table.name) + " (" + cols + ") VALUES (" + vals + ")";
-    }
-
-    // -----------------------------------------------------------------------
-    // .params(db)
-    // -----------------------------------------------------------------------
-    template<typename... Tables>
-    [[nodiscard]] std::vector<std::string> params(const storage_t<Tables...>& db) const
-    {
-        /*
-         * Returns the parameter value strings corresponding to the $N
-         * placeholders in to_sql(db). Full-object mode requires db to walk
-         * table columns in declaration order; partial mode ignores db.
-         */
-        if (full_object_mode) {
-            const auto& table = db.template get_table<Entity>();
-            return to_params(*entity_val, table);
-        }
-
-        serialize_context ctx{};
-        std::apply([&](const auto&... clauses) {
-            (ctx.next_param(detail::serialize_value(clauses.val.value)), ...);
-        }, set_clauses);
-        return std::move(ctx.params);
     }
 };
 

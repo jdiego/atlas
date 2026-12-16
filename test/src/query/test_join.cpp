@@ -185,11 +185,11 @@ ut::suite<"query/join"> join_suite = [] {
                         .inner_join<Post>(atlas::eq(&Post::user_id, &User::id))
                         .where(atlas::eq(&User::id, 5));
         auto sql  = q.to_sql(db);
-        auto prm  = q.params(db);
+        auto prm  = q.params(db).value();
 
         expect(sql.find("INNER JOIN") != std::string::npos);
         expect(sql.find(R"(WHERE u."id" = $1)") != std::string::npos);
-        expect(prm == std::vector<std::string>{"5"});
+        expect(prm == atlas::sql_parameters{{"5"}});
     };
 
     "JOIN ON params come before WHERE params"_test = [] {
@@ -202,9 +202,9 @@ ut::suite<"query/join"> join_suite = [] {
                        ))
                        .where(atlas::eq(&User::name, std::string{"Alice"}));
         auto sql = q.to_sql(db);
-        auto prm = q.params(db);
+        auto prm = q.params(db).value();
 
         expect(sql == R"(SELECT u."name", p."title" FROM "users" u INNER JOIN "posts" p ON (p."user_id" = u."id" AND p."id" > $1) WHERE u."name" = $2)");
-        expect(prm == std::vector<std::string>{"10", "Alice"});
+        expect(prm == atlas::sql_parameters{{"10"}, {"Alice"}});
     };
 };

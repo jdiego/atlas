@@ -227,10 +227,10 @@ ut::suite<"query/select"> select_suite = [] {
             .offset(10);
 
         std::string sql    = q.to_sql(db);
-        auto        params = q.params(db);
+        auto        params = q.params(db).value();
 
         expect(sql == R"(SELECT u."id", u."name" FROM "users" u WHERE (u."age" > $1 AND u."email" LIKE $2) ORDER BY u."name" ASC LIMIT 50 OFFSET 10)");
-        expect(params == std::vector<std::string>{"18", "%@corp.com"});
+        expect(params == atlas::sql_parameters{{"18"}, {"%@corp.com"}});
     };
 
     "to_sql() omits WHERE when no predicate is attached"_test = [] {
@@ -301,9 +301,9 @@ ut::suite<"query/select"> select_suite = [] {
             .limit(10);
 
         std::string sql    = q.to_sql(db);
-        auto        params = q.params(db);
+        auto        params = q.params(db).value();
         expect(sql == R"(SELECT u."id", u."name", u."email", u."age" FROM "users" u WHERE u."age" > $1 ORDER BY u."name" ASC LIMIT 10)");
-        expect(params == std::vector<std::string>{"21"});
+        expect(params == atlas::sql_parameters{{"21"}});
     };
 
     "select(all<Entity>()) expands inline when used as the only column"_test = [] {
@@ -357,8 +357,8 @@ ut::suite<"query/select"> select_suite = [] {
             .order_by(atlas::col<manager_instance>(&Employee::id), false);
 
         auto sql = q.to_sql(db);
-        auto params = q.params(db);
+        auto params = q.params(db).value();
         expect(sql == R"(SELECT m."id", m."manager_id", m."name" FROM "employees" m WHERE m."name" = $1 ORDER BY m."id" DESC)");
-        expect(params == std::vector<std::string>{"Ada"});
+        expect(params == atlas::sql_parameters{{"Ada"}});
     };
 };

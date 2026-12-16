@@ -2,28 +2,32 @@
 //
 // SQL serialisation engine for the query builder.
 //
-// Non-template helpers (serialize_context::next_param) are declared here and
-// implemented in sql_serialize.cpp to keep the header light.
-//
-// Template helpers (serialize_predicate, serialize_column_ref,
-// serialize_aggregate) are fully defined here because they must be visible
-// at template instantiation time.
+// Everything here is a template or inline, so the serialiser can be
+// instantiated for any storage_t specialisation.
 //
 // Design rules:
 //   - No libpq dependency; all output is std::string.
-//   - No exceptions; ill-formed queries produce a best-effort string with
-//     an embedded "/* ERROR: ... */" marker.
+//   - No exceptions. A failure is recorded in serialize_context, which makes
+//     to_command() return it. to_sql() has no way to report one, so the SQL
+//     carries an embedded "/* ERROR: ... */" marker instead.
 
+#include <concepts>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <vector>
-#include <cctype>
+#include <utility>
+
+#include "atlas/pg/error.hpp"
+#include "atlas/postgres/codec.hpp"
+#include "atlas/postgres/sql_command.hpp"
 #include "atlas/query/aggregate.hpp"
 #include "atlas/query/expr.hpp"
 #include "atlas/query/predicate.hpp"
 #include "atlas/schema/identifier.hpp"
-#include "atlas/schema/serde.hpp"
 #include "atlas/schema/storage.hpp"
 #include "atlas/schema/type_traits.hpp"
 
@@ -32,16 +36,40 @@ namespace atlas {
 // ---------------------------------------------------------------------------
 // serialize_context
 // ---------------------------------------------------------------------------
-// Accumulates the bound parameter strings and manages the $N counter.
-// Passed by reference through all serialize_* functions so that parameter
-// numbering is consistent across the whole query.
+// Accumulates the bound parameters and the first failure. Passed by reference
+// through all serialize_* functions so that parameter numbering is consistent
+// across the whole query.
+
+// How a column is written: u."id" in SELECT, "id" in INSERT, UPDATE and DELETE,
+// whose statements declare no table alias.
+enum class column_style : std::uint8_t { qualified, bare };
 
 struct serialize_context {
-    int param_counter = 1;
-    std::vector<std::string> params;
+    column_style columns = column_style::qualified;
+    sql_parameters params{};
+    std::optional<pg::error> error{};
 
-    // Appends value to params and returns the "$N" placeholder string.
-    std::string next_param(std::string value);
+    // Encodes value as the next parameter and returns its "$N" placeholder. A
+    // value that cannot be encoded still takes its slot, so later placeholders
+    // keep their numbers.
+    template <postgres_parameter T>
+    [[nodiscard]] auto bind(const T &value) -> std::string {
+        auto encoded = encode_parameter(value);
+        if (encoded) {
+            params.push_back(std::move(*encoded));
+        } else {
+            fail(std::move(encoded.error()));
+            params.emplace_back(std::nullopt);
+        }
+        return "$" + std::to_string(params.size());
+    }
+
+    // Only the first failure is kept: later ones are often its consequence.
+    void fail(pg::error failure) {
+        if (!error) {
+            error = std::move(failure);
+        }
+    }
 };
 
 // ---------------------------------------------------------------------------
@@ -62,18 +90,48 @@ concept has_alias = requires {
     { Tag::alias } -> std::convertible_to<std::string_view>;
 };
 
+// The alias a table gets in a SELECT: Tag::alias when the tag carries one,
+// otherwise the first letter of the table name. A name that does not start with
+// an ASCII letter would not give a valid unquoted identifier, so it uses "t".
+template <typename Tag>
+[[nodiscard]] inline auto table_alias(std::string_view table_name) -> std::string {
+    if constexpr (!std::is_void_v<Tag> && has_alias<Tag>) {
+        return std::string(Tag::alias);
+    } else {
+        const char initial = table_name.empty() ? '\0' : table_name.front();
+        if (initial >= 'A' && initial <= 'Z') {
+            return std::string{static_cast<char>(initial - 'A' + 'a')};
+        }
+        return initial >= 'a' && initial <= 'z' ? std::string{initial} : std::string{"t"};
+    }
+}
+
+// Turns a finished rendering into a command, or into the failure it recorded.
+[[nodiscard]] inline auto finish_command(std::string sql, serialize_context &&ctx)
+    -> std::expected<sql_command, pg::error> {
+    if (ctx.error) {
+        return std::unexpected(std::move(*ctx.error));
+    }
+    return sql_command{std::move(sql), std::move(ctx.params)};
+}
+
+[[nodiscard]] inline auto command_parameters(std::expected<sql_command, pg::error> command)
+    -> std::expected<sql_parameters, pg::error> {
+    if (!command) {
+        return std::unexpected(std::move(command.error()));
+    }
+    return std::move(command->parameters);
+}
+
 } // namespace detail
 
 // ---------------------------------------------------------------------------
 // serialize_column_ref<Entity, T, Tag, Tables...>
 // ---------------------------------------------------------------------------
-// Returns the qualified SQL column name, e.g. u."email" or m."id".
+// Returns the SQL column name in the style ctx asks for, e.g. u."email" or
+// "email". See detail::table_alias for how the alias is chosen.
 //
-// Alias resolution:
-//   - If Tag is void (non-self-join, default): alias = first lowercase
-//     letter of the table name (e.g. "employees" -> "e").
-//   - If Tag carries a static alias member: alias = Tag::alias.
-//   - Otherwise (Tag is non-void but without alias): same default as void.
+// A member the table does not map records errc::mapping_failure in ctx.
 //
 // Known limitation: the default first-letter scheme collides when two
 // distinct tables share an initial (e.g. "users" and "updates"). For
@@ -81,15 +139,21 @@ concept has_alias = requires {
 // Cross-table collisions still need a future alias-map pass.
 
 template <typename Entity, typename T, typename Tag, typename... Tables>
-[[nodiscard]] std::string serialize_column_ref(const column_ref<Entity, T, Tag> &ref, const storage_t<Tables...> &db) {
+[[nodiscard]] std::string serialize_column_ref(const column_ref<Entity, T, Tag> &ref, const storage_t<Tables...> &db,
+                                               serialize_context &ctx) {
     const auto &table = db.template get_table<Entity>();
-    std::string alias;
-    if constexpr (!std::is_void_v<Tag> && detail::has_alias<Tag>) {
-        alias = std::string(Tag::alias);
-    } else {
-        alias = std::string{static_cast<char>(std::tolower(static_cast<unsigned char>(table.name[0])))};
+    const auto column = table.try_find_column(ref.ptr);
+    if (!column) {
+        ctx.fail(pg::error{"the query uses a member that is not mapped to a column of table " +
+                               detail::quote_table_name(table.name),
+                           pg::errc::mapping_failure});
+        return "/* ERROR: unmapped column */";
     }
-    return alias + "." + detail::quote_identifier(table.find_column(ref.ptr).name);
+    auto name = detail::quote_identifier(column->name);
+    if (ctx.columns == column_style::bare) {
+        return name;
+    }
+    return detail::table_alias<Tag>(table.name) + "." + name;
 }
 
 // ---------------------------------------------------------------------------
@@ -99,7 +163,8 @@ template <typename Entity, typename T, typename Tag, typename... Tables>
 
 template <typename AggExpr, typename... Tables>
     requires is_aggregate<AggExpr>
-[[nodiscard]] std::string serialize_aggregate(const AggExpr &agg, const storage_t<Tables...> &db) {
+[[nodiscard]] std::string serialize_aggregate(const AggExpr &agg, const storage_t<Tables...> &db,
+                                              [[maybe_unused]] serialize_context &ctx) {
     if constexpr (std::is_same_v<AggExpr, count_star_expr>) {
         return "COUNT(*)";
     } else {
@@ -118,7 +183,7 @@ template <typename AggExpr, typename... Tables>
                 static_assert(detail::always_false<AggExpr>, "serialize_aggregate: unmapped aggregate type");
             }
         }();
-        return std::string(fn_name) + "(" + serialize_column_ref(agg.col, db) + ")";
+        return std::string(fn_name) + "(" + serialize_column_ref(agg.col, db, ctx) + ")";
     }
 }
 
@@ -131,160 +196,85 @@ template <typename AggExpr, typename... Tables>
 
 namespace detail {
 
-struct params_only_tag {};
-
-template <bool EmitSql, typename Rhs, typename Db>
-inline void walk_predicate_rhs(
-    const Rhs &rhs,
-    const Db &db,
-    serialize_context &ctx,
-    std::string &sql
-) {
+template <typename Rhs, typename Db>
+inline void walk_predicate_rhs(const Rhs &rhs, const Db &db, serialize_context &ctx, std::string &sql) {
     using R = std::remove_cvref_t<Rhs>;
 
     if constexpr (is_literal<R>) {
-        auto placeholder = ctx.next_param(detail::serialize_value(rhs.value));
-        if constexpr (EmitSql) {
-            sql += placeholder;
-        }
+        static_assert(postgres_parameter<decltype(rhs.value)>, "query value type has no PostgreSQL parameter codec");
+        sql += ctx.bind(rhs.value);
     } else if constexpr (is_column_ref<R>) {
-        if constexpr (EmitSql) {
-            sql += serialize_column_ref(rhs, db);
-        }
+        sql += serialize_column_ref(rhs, db, ctx);
     } else {
         static_assert(always_false<R>, "walk_predicate_rhs: unsupported RHS type in predicate");
     }
 }
 
-template <bool EmitSql, typename Predicate, typename Db>
-inline void walk_predicate(
-    const Predicate &pred,
-    const Db &db,
-    serialize_context &ctx,
-    std::string &sql
-) {
-    using Pred = std::remove_cvref_t<Predicate>;
-    static_assert(is_predicate<Pred>, "walk_predicate: unsupported predicate type");
-
-    if constexpr (is_specialization_of<eq_expr, Pred>) {
-        if constexpr (EmitSql) {
-            sql += serialize_column_ref(pred.lhs, db);
-            sql += " = ";
-        }
-        walk_predicate_rhs<EmitSql>(pred.rhs, db, ctx, sql);
-    } else if constexpr (is_specialization_of<ne_expr, Pred>) {
-        if constexpr (EmitSql) {
-            sql += serialize_column_ref(pred.lhs, db);
-            sql += " != ";
-        }
-        walk_predicate_rhs<EmitSql>(pred.rhs, db, ctx, sql);
-    } else if constexpr (is_specialization_of<lt_expr, Pred>) {
-        if constexpr (EmitSql) {
-            sql += serialize_column_ref(pred.lhs, db);
-            sql += " < ";
-        }
-        walk_predicate_rhs<EmitSql>(pred.rhs, db, ctx, sql);
-    } else if constexpr (is_specialization_of<gt_expr, Pred>) {
-        if constexpr (EmitSql) {
-            sql += serialize_column_ref(pred.lhs, db);
-            sql += " > ";
-        }
-        walk_predicate_rhs<EmitSql>(pred.rhs, db, ctx, sql);
-    } else if constexpr (is_specialization_of<lte_expr, Pred>) {
-        if constexpr (EmitSql) {
-            sql += serialize_column_ref(pred.lhs, db);
-            sql += " <= ";
-        }
-        walk_predicate_rhs<EmitSql>(pred.rhs, db, ctx, sql);
-    } else if constexpr (is_specialization_of<gte_expr, Pred>) {
-        if constexpr (EmitSql) {
-            sql += serialize_column_ref(pred.lhs, db);
-            sql += " >= ";
-        }
-        walk_predicate_rhs<EmitSql>(pred.rhs, db, ctx, sql);
-    } else if constexpr (is_specialization_of<like_expr, Pred>) {
-        if constexpr (EmitSql) {
-            sql += serialize_column_ref(pred.lhs, db);
-            sql += " LIKE ";
-        }
-        walk_predicate_rhs<EmitSql>(pred.rhs, db, ctx, sql);
-    } else if constexpr (is_specialization_of<is_null_expr, Pred>) {
-        if constexpr (EmitSql) {
-            sql += serialize_column_ref(pred.col, db);
-            sql += " IS NULL";
-        }
-    } else if constexpr (is_specialization_of<is_not_null_expr, Pred>) {
-        if constexpr (EmitSql) {
-            sql += serialize_column_ref(pred.col, db);
-            sql += " IS NOT NULL";
-        }
-    } else if constexpr (is_specialization_of<in_expr, Pred>) {
-        if (pred.values.empty()) {
-            if constexpr (EmitSql) {
-                sql += "FALSE";
-            }
-            return;
-        }
-
-        if constexpr (EmitSql) {
-            sql += serialize_column_ref(pred.col, db);
-            sql += " IN (";
-            bool first = true;
-            for (const auto &value : pred.values) {
-                if (!first) {
-                    sql += ", ";
-                }
-                sql += ctx.next_param(detail::serialize_value(value));
-                first = false;
-            }
-            sql += ")";
-        } else {
-            for (const auto &value : pred.values) {
-                ctx.next_param(detail::serialize_value(value));
-            }
-        }
-    } else if constexpr (is_specialization_of<and_expr, Pred>) {
-        if constexpr (EmitSql) {
-            sql += "(";
-        }
-        walk_predicate<EmitSql>(pred.lhs, db, ctx, sql);
-        if constexpr (EmitSql) {
-            sql += " AND ";
-        }
-        walk_predicate<EmitSql>(pred.rhs, db, ctx, sql);
-        if constexpr (EmitSql) {
-            sql += ")";
-        }
-    } else if constexpr (is_specialization_of<or_expr, Pred>) {
-        if constexpr (EmitSql) {
-            sql += "(";
-        }
-        walk_predicate<EmitSql>(pred.lhs, db, ctx, sql);
-        if constexpr (EmitSql) {
-            sql += " OR ";
-        }
-        walk_predicate<EmitSql>(pred.rhs, db, ctx, sql);
-        if constexpr (EmitSql) {
-            sql += ")";
-        }
-    } else if constexpr (is_specialization_of<not_expr, Pred>) {
-        if constexpr (EmitSql) {
-            sql += "NOT (";
-        }
-        walk_predicate<EmitSql>(pred.inner, db, ctx, sql);
-        if constexpr (EmitSql) {
-            sql += ")";
-        }
+template <typename Predicate>
+[[nodiscard]] consteval auto comparison_operator() -> std::string_view {
+    if constexpr (is_specialization_of<eq_expr, Predicate>) {
+        return " = ";
+    } else if constexpr (is_specialization_of<ne_expr, Predicate>) {
+        return " != ";
+    } else if constexpr (is_specialization_of<lt_expr, Predicate>) {
+        return " < ";
+    } else if constexpr (is_specialization_of<gt_expr, Predicate>) {
+        return " > ";
+    } else if constexpr (is_specialization_of<lte_expr, Predicate>) {
+        return " <= ";
+    } else if constexpr (is_specialization_of<gte_expr, Predicate>) {
+        return " >= ";
+    } else if constexpr (is_specialization_of<like_expr, Predicate>) {
+        return " LIKE ";
     } else {
-        static_assert(always_false<Pred>, "walk_predicate: unhandled predicate type");
+        static_assert(always_false<Predicate>, "comparison_operator: unmapped comparison type");
     }
 }
 
-template <typename Predicate>
-inline void collect_predicate_params(const Predicate &pred, serialize_context &ctx) {
-    params_only_tag params_only{};
-    std::string ignored_sql;
-    walk_predicate<false>(pred, params_only, ctx, ignored_sql);
+template <typename Predicate, typename Db>
+inline void walk_predicate(const Predicate &pred, const Db &db, serialize_context &ctx, std::string &sql) {
+    using Pred = std::remove_cvref_t<Predicate>;
+    static_assert(is_predicate<Pred>, "walk_predicate: unsupported predicate type");
+
+    if constexpr (is_comparison_predicate<Pred>) {
+        sql += serialize_column_ref(pred.lhs, db, ctx);
+        sql += comparison_operator<Pred>();
+        walk_predicate_rhs(pred.rhs, db, ctx, sql);
+    } else if constexpr (is_null_check<Pred>) {
+        sql += serialize_column_ref(pred.col, db, ctx);
+        sql += is_specialization_of<is_null_expr, Pred> ? " IS NULL" : " IS NOT NULL";
+    } else if constexpr (is_in_predicate<Pred>) {
+        // Resolved before the empty check, so an unmapped column is reported
+        // whatever the list holds.
+        const auto column = serialize_column_ref(pred.col, db, ctx);
+        if (std::ranges::empty(pred.values)) {
+            sql += "FALSE";
+            return;
+        }
+        sql += column;
+        sql += " IN (";
+        bool first = true;
+        for (const auto &value : pred.values) {
+            if (!first) {
+                sql += ", ";
+            }
+            sql += ctx.bind(value);
+            first = false;
+        }
+        sql += ")";
+    } else if constexpr (is_binary_logical_predicate<Pred>) {
+        sql += "(";
+        walk_predicate(pred.lhs, db, ctx, sql);
+        sql += is_specialization_of<and_expr, Pred> ? " AND " : " OR ";
+        walk_predicate(pred.rhs, db, ctx, sql);
+        sql += ")";
+    } else if constexpr (is_not_predicate<Pred>) {
+        sql += "NOT (";
+        walk_predicate(pred.inner, db, ctx, sql);
+        sql += ")";
+    } else {
+        static_assert(always_false<Pred>, "walk_predicate: unhandled predicate type");
+    }
 }
 
 } // namespace detail
@@ -292,7 +282,7 @@ inline void collect_predicate_params(const Predicate &pred, serialize_context &c
 template <typename Rhs, typename... Tables>
 [[nodiscard]] std::string serialize_rhs(const Rhs &rhs, const storage_t<Tables...> &db, serialize_context &ctx) {
     std::string sql;
-    detail::walk_predicate_rhs<true>(rhs, db, ctx, sql);
+    detail::walk_predicate_rhs(rhs, db, ctx, sql);
     return sql;
 }
 
@@ -300,12 +290,12 @@ template <typename Rhs, typename... Tables>
 // serialize_predicate<Predicate, Tables...>
 // ---------------------------------------------------------------------------
 // Recursively serialises a predicate AST node to a SQL fragment, updating ctx
-// with bound parameters.  Dispatches on node type via is_specialization_of.
+// with bound parameters.
 
 template <typename Predicate, typename... Tables>
 [[nodiscard]] std::string serialize_predicate(const Predicate &pred, const storage_t<Tables...> &db, serialize_context &ctx) {
     std::string sql;
-    detail::walk_predicate<true>(pred, db, ctx, sql);
+    detail::walk_predicate(pred, db, ctx, sql);
     return sql;
 }
 

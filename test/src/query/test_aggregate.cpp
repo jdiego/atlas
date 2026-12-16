@@ -141,9 +141,9 @@ ut::suite<"query/aggregate"> aggregate_suite = [] {
         auto q = atlas::select(atlas::count()).from<User>().where(atlas::gt(&User::age, 18));
 
         std::string sql = q.to_sql(db);
-        auto prm = q.params(db);
+        auto prm = q.params(db).value();
 
         expect(sql == R"(SELECT COUNT(*) FROM "users" u WHERE u."age" > $1)");
-        expect(prm == std::vector<std::string>{"18"});
+        expect(prm == atlas::sql_parameters{{"18"}});
     };
 };

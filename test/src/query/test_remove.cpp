@@ -96,10 +96,10 @@ ut::suite<"query/remove"> remove_suite = [] {
         auto db  = make_db();
         auto q   = atlas::remove<User>().where(atlas::eq(&User::id, 1));
         auto sql = q.to_sql(db);
-        auto prm = q.params(db);
+        auto prm = q.params(db).value();
 
         expect(sql == R"(DELETE FROM "users" WHERE "id" = $1)");
-        expect(prm == std::vector<std::string>{"1"});
+        expect(prm == atlas::sql_parameters{{"1"}});
     };
 
     "DELETE with compound WHERE"_test = [] {
@@ -110,17 +110,17 @@ ut::suite<"query/remove"> remove_suite = [] {
                            atlas::eq(&User::name, std::string{"ghost"})
                        ));
         auto sql = q.to_sql(db);
-        auto prm = q.params(db);
+        auto prm = q.params(db).value();
 
         expect(sql == R"(DELETE FROM "users" WHERE ("age" < $1 AND "name" = $2))");
-        expect(prm == std::vector<std::string>{"0", "ghost"});
+        expect(prm == atlas::sql_parameters{{"0"}, {"ghost"}});
     };
 
     "DELETE without WHERE deletes full table"_test = [] {
         auto db  = make_db();
         auto q   = atlas::remove<User>();
         auto sql = q.to_sql(db);
-        auto prm = q.params(db);
+        auto prm = q.params(db).value();
 
         expect(sql == R"(DELETE FROM "users")");
         expect(prm.empty());

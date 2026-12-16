@@ -11,11 +11,12 @@
 // enforce a predicate argument at compile time.
 
 #include "atlas/query/expr.hpp"
-#include "atlas/schema/serde.hpp"
+#include "atlas/postgres/codec.hpp"
 #include <concepts>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace atlas {
 
@@ -182,16 +183,11 @@ struct is_binary_logical_predicate_impl<or_expr<L, R>> : std::true_type {};
 
 // ---------------------------------------------------------------------------
 // Concepts for predicate factory constraints
-template <typename T>
-concept serializable = requires(const T &value) {
-    { value_serializer<T>::to_string(value) } -> std::convertible_to<std::string>;
-};
-
 template <typename Container, typename T>
 concept iterable_of =
     std::ranges::range<Container> &&
     std::convertible_to<std::ranges::range_value_t<Container>, T> &&
-    serializable<std::ranges::range_value_t<Container>>;
+    postgres_parameter<std::ranges::range_value_t<Container>>;
 
 } // namespace detail
 
@@ -448,8 +444,8 @@ constexpr auto in(T Entity::*col, Container &&vals) -> in_expr<column_ref<Entity
      *     to emit one "$N" placeholder per element.
      *
      * Preconditions:
-     *   - Container must be range-iterable with elements serialisable by
-     *     detail::value_serializer<value_type>.
+     *   - Container must be range-iterable with elements that have a
+     *     postgres_codec.
      *
      * Postconditions:
      *   - in_expr::values holds a copy (or move) of vals.
@@ -523,5 +519,23 @@ constexpr auto not_(P &&predicate) -> not_expr<std::remove_cvref_t<P>> {
      */
     return {std::forward<P>(predicate)};
 }
+
+namespace detail {
+
+// The predicate a query holds after .where(added). std::monostate means it had
+// none; otherwise both must hold, so a repeated .where() narrows the query.
+template <typename Existing, typename Added>
+[[nodiscard]] constexpr auto combine_predicates(Existing &&existing, Added &&added) {
+    if constexpr (std::is_same_v<std::remove_cvref_t<Existing>, std::monostate>) {
+        return std::remove_cvref_t<Added>(std::forward<Added>(added));
+    } else {
+        return and_(std::forward<Existing>(existing), std::forward<Added>(added));
+    }
+}
+
+template <typename Existing, typename Added>
+using combined_predicate_t = decltype(combine_predicates(std::declval<Existing>(), std::declval<Added>()));
+
+} // namespace detail
 
 } // namespace atlas

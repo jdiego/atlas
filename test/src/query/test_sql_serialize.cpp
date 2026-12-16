@@ -54,48 +54,38 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
     using namespace ut;
 
     // -----------------------------------------------------------------------
-    // serialize_context::next_param
+    // serialize_context::bind
     // -----------------------------------------------------------------------
 
-    "next_param first call returns $1 and stores value"_test = [] {
+    "bind returns $1 first and stores the encoded value"_test = [] {
         atlas::serialize_context ctx;
-        auto placeholder = ctx.next_param("42");
-
-        expect(placeholder == "$1");
-        expect(ctx.params.size() == 1_u);
-        expect(ctx.params[0] == "42");
-        expect(ctx.param_counter == 2);
+        expect(ctx.bind(42) == "$1");
+        expect(ctx.params == atlas::sql_parameters{{"42"}});
     };
 
-    "next_param sequential calls return $1, $2, $3"_test = [] {
+    "bind numbers placeholders in call order"_test = [] {
         atlas::serialize_context ctx;
-
-        auto p1 = ctx.next_param("first");
-        auto p2 = ctx.next_param("second");
-        auto p3 = ctx.next_param("third");
-
-        expect(p1 == "$1");
-        expect(p2 == "$2");
-        expect(p3 == "$3");
-        expect(ctx.params.size() == 3_u);
-        expect(ctx.params[0] == "first");
-        expect(ctx.params[1] == "second");
-        expect(ctx.params[2] == "third");
+        expect(ctx.bind(std::string{"first"}) == "$1");
+        expect(ctx.bind(2) == "$2");
+        expect(ctx.bind(true) == "$3");
+        expect(ctx.params == atlas::sql_parameters{{"first"}, {"2"}, {"t"}});
     };
 
-    "next_param accepts empty string value"_test = [] {
+    "bind keeps an empty string distinct from NULL"_test = [] {
         atlas::serialize_context ctx;
-        auto p = ctx.next_param("");
-        expect(p == "$1");
-        expect(ctx.params[0].empty());
+        expect(ctx.bind(std::string{}) == "$1");
+        expect(ctx.bind(std::optional<std::string>{}) == "$2");
+        expect(ctx.params == atlas::sql_parameters{{""}, std::nullopt});
     };
 
-    "next_param increments param_counter monotonically"_test = [] {
+    "bind keeps numbering after a failure and reports the first one"_test = [] {
         atlas::serialize_context ctx;
-        ctx.next_param("a");
-        ctx.next_param("b");
-        ctx.next_param("c");
-        expect(ctx.param_counter == 4);
+        expect(ctx.bind(std::string{"a\0b", 3}) == "$1");
+        ctx.fail(atlas::pg::error{"later", atlas::pg::errc::mapping_failure});
+        expect(ctx.bind(7) == "$2");
+        expect(ctx.params == atlas::sql_parameters{std::nullopt, {"7"}});
+        expect(ctx.error.has_value() >> fatal);
+        expect(ctx.error->code == atlas::pg::errc::invalid_argument);
     };
 
     // -----------------------------------------------------------------------
@@ -104,22 +94,25 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
 
     "serialize_column_ref emits u.id for users.id"_test = [] {
         auto db = make_db();
+        atlas::serialize_context ctx;
         atlas::column_ref<User, int32_t> ref{&User::id};
-        auto sql = atlas::serialize_column_ref(ref, db);
+        auto sql = atlas::serialize_column_ref(ref, db, ctx);
         expect(sql == R"(u."id")");
     };
 
     "serialize_column_ref emits u.email for users.email"_test = [] {
         auto db = make_db();
+        atlas::serialize_context ctx;
         atlas::column_ref<User, std::string> ref{&User::email};
-        auto sql = atlas::serialize_column_ref(ref, db);
+        auto sql = atlas::serialize_column_ref(ref, db, ctx);
         expect(sql == R"(u."email")");
     };
 
     "serialize_column_ref emits p.user_id for posts.user_id"_test = [] {
         auto db = make_db();
+        atlas::serialize_context ctx;
         atlas::column_ref<Post, int32_t> ref{&Post::user_id};
-        auto sql = atlas::serialize_column_ref(ref, db);
+        auto sql = atlas::serialize_column_ref(ref, db, ctx);
         expect(sql == R"(p."user_id")");
     };
 
@@ -285,37 +278,43 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
 
     "serialize_aggregate COUNT(col)"_test = [] {
         auto db = make_db();
-        auto sql = atlas::serialize_aggregate(atlas::count(&User::id), db);
+        atlas::serialize_context ctx;
+        auto sql = atlas::serialize_aggregate(atlas::count(&User::id), db, ctx);
         expect(sql == R"(COUNT(u."id"))");
     };
 
     "serialize_aggregate COUNT(*)"_test = [] {
         auto db = make_db();
-        auto sql = atlas::serialize_aggregate(atlas::count(), db);
+        atlas::serialize_context ctx;
+        auto sql = atlas::serialize_aggregate(atlas::count(), db, ctx);
         expect(sql == "COUNT(*)");
     };
 
     "serialize_aggregate SUM(score)"_test = [] {
         auto db = make_db();
-        auto sql = atlas::serialize_aggregate(atlas::sum(&User::score), db);
+        atlas::serialize_context ctx;
+        auto sql = atlas::serialize_aggregate(atlas::sum(&User::score), db, ctx);
         expect(sql == R"(SUM(u."score"))");
     };
 
     "serialize_aggregate AVG(score)"_test = [] {
         auto db = make_db();
-        auto sql = atlas::serialize_aggregate(atlas::avg(&User::score), db);
+        atlas::serialize_context ctx;
+        auto sql = atlas::serialize_aggregate(atlas::avg(&User::score), db, ctx);
         expect(sql == R"(AVG(u."score"))");
     };
 
     "serialize_aggregate MIN(age)"_test = [] {
         auto db = make_db();
-        auto sql = atlas::serialize_aggregate(atlas::min(&User::age), db);
+        atlas::serialize_context ctx;
+        auto sql = atlas::serialize_aggregate(atlas::min(&User::age), db, ctx);
         expect(sql == R"(MIN(u."age"))");
     };
 
     "serialize_aggregate MAX(age)"_test = [] {
         auto db = make_db();
-        auto sql = atlas::serialize_aggregate(atlas::max(&User::age), db);
+        atlas::serialize_context ctx;
+        auto sql = atlas::serialize_aggregate(atlas::max(&User::age), db, ctx);
         expect(sql == R"(MAX(u."age"))");
     };
 };
