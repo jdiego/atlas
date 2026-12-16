@@ -5,7 +5,8 @@
 // Two modes are supported:
 //
 //   Full-object: atlas::insert<User>().value(user_instance)
-//     All columns from the table definition are included in declaration order.
+//     Every column the database does not generate is included, in declaration
+//     order.
 //     The parameter list follows the table declaration order.
 //
 //   Partial / column-by-column:
@@ -26,6 +27,7 @@
 #include "atlas/detail/type_utils.hpp"
 #include "atlas/query/expr.hpp"
 #include "atlas/query/sql_serialize.hpp"
+#include "atlas/schema/constraints.hpp"
 #include "atlas/schema/storage.hpp"
 
 namespace atlas {
@@ -65,7 +67,7 @@ struct insert_query_impl {
     SetClauses set_clauses;
 
     // full-object mode flag: set by .value()
-    // When true, to_sql serialises all columns from the table descriptor;
+    // When true, every non-generated column of the table is serialised;
     // set_clauses is ignored.
     bool full_object_mode = false;
     std::optional<Entity> entity_val;
@@ -73,7 +75,7 @@ struct insert_query_impl {
     // -----------------------------------------------------------------------
     // .value(entity)
     // -----------------------------------------------------------------------
-    // Full-object insert: all columns from the table definition are included.
+    // Full-object insert: every column the database does not generate is included.
     // Returns a new query tagged for full-object mode.
     auto value(const Entity& entity) && -> insert_query_impl<Entity, SetClauses>
     {
@@ -175,8 +177,12 @@ private:
         };
 
         if (full_object_mode) {
+            // As session::insert: the database assigns generated columns.
             table.for_each_column([&](const auto& col) {
-                append_binding(detail::quote_identifier(col.name), col.get(*entity_val));
+                using column_type = std::remove_cvref_t<decltype(col)>;
+                if constexpr (!column_type::template has_constraint<generated_t>()) {
+                    append_binding(detail::quote_identifier(col.name), col.get(*entity_val));
+                }
             });
         } else {
             std::apply([&](const auto&... clauses) {
@@ -184,6 +190,9 @@ private:
             }, set_clauses);
         }
 
+        if (cols.empty()) {
+            return "INSERT INTO " + detail::quote_table_name(table.name) + " DEFAULT VALUES";
+        }
         return "INSERT INTO " + detail::quote_table_name(table.name) + " (" + cols + ") VALUES (" + vals + ")";
     }
 };

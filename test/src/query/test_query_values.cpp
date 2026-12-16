@@ -31,11 +31,21 @@ constexpr auto atlas_mapping(Order *) {
         atlas::make_column("status", &Order::status));
 }
 
+struct Counter {
+    std::int64_t id{};
+};
+
+constexpr auto atlas_mapping(Counter *) {
+    return atlas::make_table<Counter>("counters",
+                                      atlas::make_column("id", &Counter::id, atlas::primary_key(), atlas::generated()));
+}
+
 } // namespace query_values_fixture
 
 ut::suite<"query/values"> query_values_suite = [] {
     using namespace ut;
     using atlas::sql_parameters;
+    using query_values_fixture::Counter;
     using query_values_fixture::Order;
     using query_values_fixture::Status;
     namespace pg = atlas::pg;
@@ -134,5 +144,23 @@ ut::suite<"query/values"> query_values_suite = [] {
                              .where(atlas::eq(&Order::status, Status::paid))
                              .to_sql(schema);
         expect(sql == R"(DELETE FROM "2026_orders" WHERE ("total" > $1 AND "status" = $2))");
+    };
+
+    "a whole-object insert leaves generated columns to the database"_test = [] {
+        const auto command =
+            atlas::insert<Order>().value(Order{.total = 1.5, .status = Status::paid}).to_command(schema);
+        expect(command.has_value() >> fatal);
+        expect(command->sql == R"(INSERT INTO "2026_orders" ("total", "note", "status") VALUES ($1, $2, $3))");
+        expect(command->parameters == sql_parameters{{"1.5"}, std::nullopt, {"2"}});
+    };
+
+    "a column-by-column insert can still set a generated column"_test = [] {
+        const auto sql = atlas::insert<Order>().set(&Order::id, std::int64_t{7}).to_sql(schema);
+        expect(sql == R"(INSERT INTO "2026_orders" ("id") VALUES ($1))");
+    };
+
+    "an insert without writable columns uses the defaults"_test = [] {
+        expect(atlas::insert<Counter>().value(Counter{}).to_sql(atlas::make_schema<Counter>()) ==
+               R"(INSERT INTO "counters" DEFAULT VALUES)");
     };
 };

@@ -6,8 +6,8 @@
 // entity_type is exposed as a public alias so that storage_t can map an
 // Entity type to the right table at compile time using if constexpr.
 //
-// for_each_column drives both DDL generation (ddl.hpp) and serde
-// (serde.hpp): it visits every column_t in declaration order, which
+// for_each_column drives both DDL generation (ddl.hpp) and row decoding
+// (postgres/codec.hpp): it visits every column_t in declaration order, which
 // guarantees that SQL column order and parameter array order are identical.
 //
 // find_column is used by references_t resolution in DDL: given a member
