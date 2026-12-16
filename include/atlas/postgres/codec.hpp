@@ -106,19 +106,19 @@ template<typename T>
     }
 
     std::size_t cursor = 19;
-    std::int64_t fractional_nanoseconds = 0;
+    std::int64_t fractional_microseconds = 0;
     if (cursor < text.size() && text[cursor] == '.') {
         ++cursor;
         std::size_t digits = 0;
         while (cursor < text.size() && text[cursor] >= '0' && text[cursor] <= '9') {
-            if (digits < 9) {
-                fractional_nanoseconds = fractional_nanoseconds * 10 + (text[cursor] - '0');
+            if (digits < 6) {
+                fractional_microseconds = fractional_microseconds * 10 + (text[cursor] - '0');
                 ++digits;
             }
             ++cursor;
         }
-        while (digits < 9) {
-            fractional_nanoseconds *= 10;
+        while (digits < 6) {
+            fractional_microseconds *= 10;
             ++digits;
         }
     }
@@ -159,8 +159,15 @@ template<typename T>
 
     using namespace std::chrono;
     const auto local = sys_days{date} + hours{*hour_value} + minutes{*minute_value} +
-                       seconds{*second_value} + nanoseconds{fractional_nanoseconds};
+                       seconds{*second_value} + microseconds{fractional_microseconds};
     const auto utc = local - minutes{offset_minutes};
+
+    // Microseconds hold every four-digit year, but system_clock may count
+    // nanoseconds, which only reach 2262.
+    if (utc < ceil<microseconds>(system_clock::time_point::min()) ||
+        utc > floor<microseconds>(system_clock::time_point::max())) {
+        return std::unexpected(decoding_error("timestamp out of range for system_clock: " + std::string{text}));
+    }
     return system_clock::time_point{duration_cast<system_clock::duration>(utc.time_since_epoch())};
 }
 

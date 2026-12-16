@@ -38,6 +38,7 @@ expect_rejected(foreign_key_type "a foreign key must have the same type as the c
 expect_rejected(generated_type "a generated column without a default_value() must be")
 expect_rejected(missing_primary_key "find requires an entity mapping with exactly one primary key")
 expect_rejected(unsupported_member "mapped member type has no PostgreSQL parameter codec")
+expect_rejected(fractional_key "primary-key argument would be narrowed")
 
 if(failures)
     message(FATAL_ERROR "${failures}")

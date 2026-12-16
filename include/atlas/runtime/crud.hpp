@@ -71,6 +71,29 @@ template<typename T>
     return placeholder;
 }
 
+// The integer types std::in_range accepts: no bool and no character types.
+template<typename T>
+concept range_checkable_integer =
+    std::integral<T> && !std::same_as<T, bool> && !std::same_as<T, char> && !std::same_as<T, wchar_t> &&
+    !std::same_as<T, char8_t> && !std::same_as<T, char16_t> && !std::same_as<T, char32_t>;
+
+// Converts a caller's key to the mapped key type without changing its value. A
+// key that wrapped around would silently find, or delete, a different row.
+template<typename Member, typename Key>
+[[nodiscard]] auto normalize_key(const Key &key) -> std::expected<Member, pg::error> {
+    static_assert(std::convertible_to<const Key &, Member>,
+                  "primary-key argument is not convertible to the mapped key type");
+    if constexpr (range_checkable_integer<Key> && range_checkable_integer<Member>) {
+        if (!std::in_range<Member>(key)) {
+            return std::unexpected(
+                pg::error{"primary-key argument is out of range for the mapped key type", pg::errc::invalid_argument});
+        }
+    } else if constexpr (std::is_arithmetic_v<Key> && std::is_arithmetic_v<Member>) {
+        static_assert(requires { Member{key}; }, "primary-key argument would be narrowed to the mapped key type");
+    }
+    return static_cast<Member>(key);
+}
+
 template<typename Entity>
 [[nodiscard]] auto make_insert_command(const Entity &entity) -> std::expected<crud_command, pg::error> {
     const auto table = mapping_of<Entity>();
@@ -128,10 +151,12 @@ template<typename Entity, typename Key>
         using column_type = std::remove_cvref_t<decltype(column)>;
         if constexpr (column_type::template has_constraint<primary_key_t>()) {
             using member_type = typename column_type::member_type;
-            static_assert(std::convertible_to<const Key &, member_type>,
-                          "primary-key argument is not convertible to the mapped key type");
-            const member_type normalized_key = static_cast<member_type>(key);
-            auto placeholder = append_parameter(command.parameters, normalized_key);
+            const auto normalized_key = normalize_key<member_type>(key);
+            if (!normalized_key) {
+                failure = normalized_key.error();
+                return;
+            }
+            auto placeholder = append_parameter(command.parameters, *normalized_key);
             if (!placeholder) {
                 failure = placeholder.error();
                 return;
@@ -216,10 +241,12 @@ template<typename Entity, typename Key>
         using column_type = std::remove_cvref_t<decltype(column)>;
         if constexpr (column_type::template has_constraint<primary_key_t>()) {
             using member_type = typename column_type::member_type;
-            static_assert(std::convertible_to<const Key &, member_type>,
-                          "primary-key argument is not convertible to the mapped key type");
-            const member_type normalized_key = static_cast<member_type>(key);
-            auto placeholder = append_parameter(command.parameters, normalized_key);
+            const auto normalized_key = normalize_key<member_type>(key);
+            if (!normalized_key) {
+                failure = normalized_key.error();
+                return;
+            }
+            auto placeholder = append_parameter(command.parameters, *normalized_key);
             if (!placeholder) {
                 failure = placeholder.error();
                 return;

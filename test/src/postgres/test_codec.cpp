@@ -95,6 +95,22 @@ ut::suite<"postgres/codec"> codec_suite = [] {
         expect(*decoded == system_clock::time_point{original.time_since_epoch()});
     };
 
+    "a timestamp beyond the nanosecond range is exact or rejected, never wrapped"_test = [] {
+        using namespace std::chrono;
+        const auto expected = sys_days{year{9999} / December / day{31}} + 23h + 59min + 59s + 999999us;
+        // system_clock counts nanoseconds on libstdc++, which ends in 2262.
+        const bool representable = expected <= floor<microseconds>(system_clock::time_point::max());
+
+        const auto decoded = atlas::decode_value<system_clock::time_point>("9999-12-31 23:59:59.999999+00");
+
+        expect(decoded.has_value() == representable >> fatal);
+        if (decoded) {
+            expect(floor<microseconds>(*decoded) == expected);
+        } else {
+            expect(decoded.error().code == atlas::pg::errc::decoding_failure);
+        }
+    };
+
     "enums round trip through their underlying integer"_test = [] {
         const auto encoded = atlas::encode_parameter(codec_fixture::Status::done);
         expect(encoded.has_value() >> fatal);

@@ -24,6 +24,14 @@ constexpr auto atlas_mapping(User *) {
         atlas::make_column("active", &User::active));
 }
 
+struct Ticket {
+    std::int32_t id{};
+};
+
+constexpr auto atlas_mapping(Ticket *) {
+    return atlas::make_table<Ticket>("tickets", atlas::make_column("id", &Ticket::id, atlas::primary_key()));
+}
+
 } // namespace crud_fixture
 
 ut::suite<"runtime/crud"> crud_suite = [] {
@@ -67,6 +75,28 @@ ut::suite<"runtime/crud"> crud_suite = [] {
 
         expect(command.has_value() >> fatal);
         expect(command->sql == R"(DELETE FROM "users" WHERE "id" = $1 RETURNING 1)");
+        expect(command->parameters == atlas::detail::owned_parameters{{"42"}});
+    };
+
+    "a key outside the mapped type is rejected instead of naming another row"_test = [] {
+        using crud_fixture::Ticket;
+        constexpr std::int64_t wraps_to_one = (std::int64_t{1} << 32) + 1;
+
+        const auto find = atlas::detail::make_find_command<Ticket>(wraps_to_one);
+        const auto remove = atlas::detail::make_remove_command<Ticket>(wraps_to_one);
+        const auto negative = atlas::detail::make_find_command<Ticket>(std::uint32_t{4294967295U});
+
+        expect(!find.has_value() >> fatal);
+        expect(find.error().code == atlas::pg::errc::invalid_argument);
+        expect(!remove.has_value() >> fatal);
+        expect(remove.error().code == atlas::pg::errc::invalid_argument);
+        expect(!negative.has_value());
+    };
+
+    "a key of another integer type is accepted when its value fits"_test = [] {
+        const auto command = atlas::detail::make_find_command<crud_fixture::Ticket>(std::uint64_t{42});
+
+        expect(command.has_value() >> fatal);
         expect(command->parameters == atlas::detail::owned_parameters{{"42"}});
     };
 };

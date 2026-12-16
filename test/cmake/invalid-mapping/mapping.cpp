@@ -18,6 +18,7 @@
 #define generated_type 6
 #define missing_primary_key 7
 #define unsupported_member 8
+#define fractional_key 9
 
 namespace fixture {
 
@@ -43,7 +44,7 @@ struct Entity {
 constexpr auto atlas_mapping(Entity *) {
     using namespace atlas;
     const auto id = make_column("id", &Entity::id, primary_key(), generated());
-#if ATLAS_CASE == valid
+#if ATLAS_CASE == valid || ATLAS_CASE == fractional_key
     // A nullable foreign key may reference a non-nullable column.
     return make_table<Entity>("entities", id, make_column("name", &Entity::name),
                               make_column("owner_id", &Entity::nullable, references<Owner>(&Owner::id)));
@@ -86,5 +87,11 @@ auto find() {
 #if ATLAS_CASE == valid || ATLAS_CASE == unsupported_member
 auto insert() {
     return atlas::detail::make_insert_command(fixture::Entity{});
+}
+#endif
+
+#if ATLAS_CASE == fractional_key
+auto find_fractional() {
+    return atlas::detail::make_find_command<fixture::Entity>(1.5);
 }
 #endif
