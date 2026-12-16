@@ -13,12 +13,18 @@ enum class errc {
     unique_violation,
     foreign_key_violation,
     not_null_violation,
+    check_violation,
+    exclusion_violation,
     serialization_failure,
     deadlock_detected,
     query_canceled,
     undefined_table,
     syntax_error,
     transaction_aborted,
+    decoding_failure,
+    mapping_failure,
+    not_found,
+    multiple_rows,
 };
 
 [[nodiscard]] inline auto sqlstate_to_errc(std::string_view sqlstate) noexcept -> errc {
@@ -30,6 +36,12 @@ enum class errc {
     }
     if (sqlstate == "23502") {
         return errc::not_null_violation;
+    }
+    if (sqlstate == "23514") {
+        return errc::check_violation;
+    }
+    if (sqlstate == "23P01") {
+        return errc::exclusion_violation;
     }
     if (sqlstate == "40001") {
         return errc::serialization_failure;
@@ -59,6 +71,16 @@ struct error {
     std::string message{};
     std::string sqlstate{};
     errc code{errc::unknown};
+
+    // Diagnostics reported by the server. Each is empty when PostgreSQL did not
+    // send it, and all are empty for errors raised on the client side.
+    std::string severity{};
+    std::string detail{};
+    std::string hint{};
+    std::string schema_name{};
+    std::string table_name{};
+    std::string column_name{};
+    std::string constraint_name{};
 
     error() = default;
 

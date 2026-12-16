@@ -229,7 +229,7 @@ ut::suite<"query/select"> select_suite = [] {
         std::string sql    = q.to_sql(db);
         auto        params = q.params(db);
 
-        expect(sql == "SELECT u.id, u.name FROM users u WHERE (u.age > $1 AND u.email LIKE $2) ORDER BY u.name ASC LIMIT 50 OFFSET 10");
+        expect(sql == R"(SELECT u."id", u."name" FROM "users" u WHERE (u."age" > $1 AND u."email" LIKE $2) ORDER BY u."name" ASC LIMIT 50 OFFSET 10)");
         expect(params == std::vector<std::string>{"18", "%@corp.com"});
     };
 
@@ -271,7 +271,7 @@ ut::suite<"query/select"> select_suite = [] {
 
         // No .from<User>() call: should already serialize end-to-end.
         std::string sql = q.to_sql(db);
-        expect(sql == "SELECT u.id, u.name, u.email, u.age FROM users u");
+        expect(sql == R"(SELECT u."id", u."name", u."email", u."age" FROM "users" u)");
     };
 
     "select_all<Entity>() expands every mapped column in declaration order"_test = [] {
@@ -280,10 +280,10 @@ ut::suite<"query/select"> select_suite = [] {
 
         std::string sql = q.to_sql(db);
         // Declaration order on the table_t drives serialization order.
-        auto idx_id    = sql.find("u.id");
-        auto idx_name  = sql.find("u.name");
-        auto idx_email = sql.find("u.email");
-        auto idx_age   = sql.find("u.age");
+        auto idx_id    = sql.find(R"(u."id")");
+        auto idx_name  = sql.find(R"(u."name")");
+        auto idx_email = sql.find(R"(u."email")");
+        auto idx_age   = sql.find(R"(u."age")");
         expect(idx_id    != std::string::npos);
         expect(idx_name  != std::string::npos);
         expect(idx_email != std::string::npos);
@@ -302,7 +302,7 @@ ut::suite<"query/select"> select_suite = [] {
 
         std::string sql    = q.to_sql(db);
         auto        params = q.params(db);
-        expect(sql == "SELECT u.id, u.name, u.email, u.age FROM users u WHERE u.age > $1 ORDER BY u.name ASC LIMIT 10");
+        expect(sql == R"(SELECT u."id", u."name", u."email", u."age" FROM "users" u WHERE u."age" > $1 ORDER BY u."name" ASC LIMIT 10)");
         expect(params == std::vector<std::string>{"21"});
     };
 
@@ -310,7 +310,7 @@ ut::suite<"query/select"> select_suite = [] {
         auto db = make_db();
         auto q  = atlas::select(atlas::all<User>()).from<User>();
         std::string sql = q.to_sql(db);
-        expect(sql == "SELECT u.id, u.name, u.email, u.age FROM users u");
+        expect(sql == R"(SELECT u."id", u."name", u."email", u."age" FROM "users" u)");
     };
 
     "select() expands all<Entity>() when it is the leading expression"_test = [] {
@@ -319,7 +319,7 @@ ut::suite<"query/select"> select_suite = [] {
             .from<User>()
             .inner_join<Post>(atlas::eq(&Post::user_id, &User::id));
         std::string sql = q.to_sql(db);
-        expect(sql == "SELECT u.id, u.name, u.email, u.age, p.title FROM users u INNER JOIN posts p ON p.user_id = u.id");
+        expect(sql == R"(SELECT u."id", u."name", u."email", u."age", p."title" FROM "users" u INNER JOIN "posts" p ON p."user_id" = u."id")");
     };
 
     "select() expands all<Entity>() when it follows another column"_test = [] {
@@ -330,7 +330,7 @@ ut::suite<"query/select"> select_suite = [] {
             .from<User>()
             .inner_join<Post>(atlas::eq(&Post::user_id, &User::id));
         std::string sql = q.to_sql(db);
-        expect(sql == "SELECT p.title, u.id, u.name, u.email, u.age FROM users u INNER JOIN posts p ON p.user_id = u.id");
+        expect(sql == R"(SELECT p."title", u."id", u."name", u."email", u."age" FROM "users" u INNER JOIN "posts" p ON p."user_id" = u."id")");
         expect(sql.find(", ,") == std::string::npos);
     };
 
@@ -346,8 +346,8 @@ ut::suite<"query/select"> select_suite = [] {
         );
 
         auto sql = q.to_sql(db);
-        expect(sql == "SELECT e.id, e.manager_id, e.name, m.id, m.manager_id, m.name "
-                      "FROM employees e INNER JOIN employees m ON e.manager_id = m.id");
+        expect(sql == R"(SELECT e."id", e."manager_id", e."name", m."id", m."manager_id", m."name" )"
+                      R"(FROM "employees" e INNER JOIN "employees" m ON e."manager_id" = m."id")");
     };
 
     "select_all<table_instance>() pre-stamps the tagged FROM instance"_test = [] {
@@ -358,7 +358,7 @@ ut::suite<"query/select"> select_suite = [] {
 
         auto sql = q.to_sql(db);
         auto params = q.params(db);
-        expect(sql == "SELECT m.id, m.manager_id, m.name FROM employees m WHERE m.name = $1 ORDER BY m.id DESC");
+        expect(sql == R"(SELECT m."id", m."manager_id", m."name" FROM "employees" m WHERE m."name" = $1 ORDER BY m."id" DESC)");
         expect(params == std::vector<std::string>{"Ada"});
     };
 };

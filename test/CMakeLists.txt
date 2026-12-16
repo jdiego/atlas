@@ -22,7 +22,7 @@ include(../cmake/CPM.cmake)
 CPMAddPackage(
     NAME ut
     GITHUB_REPOSITORY boost-ext/ut
-    VERSION  2.3.0
+    VERSION  2.3.1
 )
 
 CPMAddPackage("gh:TheLartians/Format.cmake@1.8.1")
@@ -127,6 +127,16 @@ if(NOT TEST_USE_INSTALLED_VERSION)
             -DATLAS_CONSUMER_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/cmake/run_installed_consumer.cmake
             -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_consumer_build_jobs.cmake
     )
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        add_test(
+            NAME atlas_rejects_invalid_mappings
+            COMMAND
+                ${CMAKE_COMMAND}
+                -DATLAS_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+                -DATLAS_INCLUDE_DIR=${CMAKE_CURRENT_LIST_DIR}/../include
+                -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_invalid_mappings.cmake
+        )
+    endif()
     set_tests_properties(
         atlas_package_rejects_old_libpq
         atlas_installed_consumer_contract

@@ -175,6 +175,11 @@ ut::suite<"connection/unit/validation"> validation_suite = [] {
 ut::suite<"connection/unit/error_mapping"> error_mapping_suite = [] {
     using namespace ut;
 
+    "check and exclusion violations have their own codes"_test = [] {
+        expect(sqlstate_to_errc("23514") == errc::check_violation);
+        expect(sqlstate_to_errc("23P01") == errc::exclusion_violation);
+    };
+
     "25P02 maps to transaction_aborted"_test = [] {
         expect(sqlstate_to_errc("25P02") == errc::transaction_aborted);
     };
@@ -331,6 +336,31 @@ ut::suite<"connection/integration/exec"> exec_suite = [] {
         expect(!r);
         expect(r.error().code == errc::syntax_error);
         expect(!r.error().message.empty());
+    };
+
+    "a server error carries its PostgreSQL diagnostics"_test = [] {
+        auto ci = test_conninfo();
+        if (!ci) return;
+
+        auto conn = connection::connect(*ci);
+        expect(conn.has_value() >> fatal);
+
+        auto res = conn->exec("DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'msg', "
+                              "DETAIL = 'det', HINT = 'hnt', SCHEMA = 'sch', TABLE = 'tbl', COLUMN = 'col', "
+                              "CONSTRAINT = 'con'; END $$");
+
+        expect(!res.has_value() >> fatal);
+        const auto &error = res.error();
+        expect(error.code == errc::check_violation);
+        expect(error.sqlstate == "23514");
+        expect(error.severity == "ERROR");
+        expect(error.detail == "det");
+        expect(error.hint == "hnt");
+        expect(error.schema_name == "sch");
+        expect(error.table_name == "tbl");
+        expect(error.column_name == "col");
+        expect(error.constraint_name == "con");
+        expect(error.message.find("msg") != std::string::npos);
     };
 
     "exec with undefined table returns undefined_table"_test = [] {

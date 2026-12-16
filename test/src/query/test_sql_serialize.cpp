@@ -106,21 +106,21 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
         auto db = make_db();
         atlas::column_ref<User, int32_t> ref{&User::id};
         auto sql = atlas::serialize_column_ref(ref, db);
-        expect(sql == "u.id");
+        expect(sql == R"(u."id")");
     };
 
     "serialize_column_ref emits u.email for users.email"_test = [] {
         auto db = make_db();
         atlas::column_ref<User, std::string> ref{&User::email};
         auto sql = atlas::serialize_column_ref(ref, db);
-        expect(sql == "u.email");
+        expect(sql == R"(u."email")");
     };
 
     "serialize_column_ref emits p.user_id for posts.user_id"_test = [] {
         auto db = make_db();
         atlas::column_ref<Post, int32_t> ref{&Post::user_id};
         auto sql = atlas::serialize_column_ref(ref, db);
-        expect(sql == "p.user_id");
+        expect(sql == R"(p."user_id")");
     };
 
     // -----------------------------------------------------------------------
@@ -133,7 +133,7 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
         auto pred = atlas::eq(&User::id, 1);
         auto sql  = atlas::serialize_predicate(pred, db, ctx);
 
-        expect(sql == "u.id = $1");
+        expect(sql == R"(u."id" = $1)");
         expect(ctx.params.size() == 1_u);
         expect(ctx.params[0] == "1");
     };
@@ -143,35 +143,35 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
         atlas::serialize_context ctx;
         auto pred = atlas::ne(&User::age, 18);
         auto sql  = atlas::serialize_predicate(pred, db, ctx);
-        expect(sql == "u.age != $1");
+        expect(sql == R"(u."age" != $1)");
     };
 
     "serialize_predicate lt"_test = [] {
         auto db = make_db();
         atlas::serialize_context ctx;
         auto sql = atlas::serialize_predicate(atlas::lt(&User::age, 30), db, ctx);
-        expect(sql == "u.age < $1");
+        expect(sql == R"(u."age" < $1)");
     };
 
     "serialize_predicate gt"_test = [] {
         auto db = make_db();
         atlas::serialize_context ctx;
         auto sql = atlas::serialize_predicate(atlas::gt(&User::age, 18), db, ctx);
-        expect(sql == "u.age > $1");
+        expect(sql == R"(u."age" > $1)");
     };
 
     "serialize_predicate lte"_test = [] {
         auto db = make_db();
         atlas::serialize_context ctx;
         auto sql = atlas::serialize_predicate(atlas::lte(&User::age, 65), db, ctx);
-        expect(sql == "u.age <= $1");
+        expect(sql == R"(u."age" <= $1)");
     };
 
     "serialize_predicate gte"_test = [] {
         auto db = make_db();
         atlas::serialize_context ctx;
         auto sql = atlas::serialize_predicate(atlas::gte(&User::score, 0.0), db, ctx);
-        expect(sql == "u.score >= $1");
+        expect(sql == R"(u."score" >= $1)");
     };
 
     "serialize_predicate like"_test = [] {
@@ -179,7 +179,7 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
         atlas::serialize_context ctx;
         auto sql = atlas::serialize_predicate(
             atlas::like(&User::email, std::string{"%@corp.com"}), db, ctx);
-        expect(sql == "u.email LIKE $1");
+        expect(sql == R"(u."email" LIKE $1)");
         expect(ctx.params[0] == "%@corp.com");
     };
 
@@ -187,7 +187,7 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
         auto db = make_db();
         atlas::serialize_context ctx;
         auto sql = atlas::serialize_predicate(atlas::is_null(&User::name), db, ctx);
-        expect(sql == "u.name IS NULL");
+        expect(sql == R"(u."name" IS NULL)");
         expect(ctx.params.empty());
     };
 
@@ -195,7 +195,7 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
         auto db = make_db();
         atlas::serialize_context ctx;
         auto sql = atlas::serialize_predicate(atlas::is_not_null(&User::name), db, ctx);
-        expect(sql == "u.name IS NOT NULL");
+        expect(sql == R"(u."name" IS NOT NULL)");
         expect(ctx.params.empty());
     };
 
@@ -208,7 +208,7 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
         atlas::serialize_context ctx;
         std::vector<int32_t> ids{1, 2, 3};
         auto sql = atlas::serialize_predicate(atlas::in(&User::id, ids), db, ctx);
-        expect(sql == "u.id IN ($1, $2, $3)");
+        expect(sql == R"(u."id" IN ($1, $2, $3))");
         expect(ctx.params.size() == 3_u);
     };
 
@@ -217,7 +217,7 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
         atlas::serialize_context ctx;
         std::vector<int32_t> single{42};
         auto sql = atlas::serialize_predicate(atlas::in(&User::id, single), db, ctx);
-        expect(sql == "u.id IN ($1)");
+        expect(sql == R"(u."id" IN ($1))");
     };
 
     "serialize_predicate in with empty container does not crash"_test = [] {
@@ -240,7 +240,7 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
                         atlas::like(&User::email, std::string{"%@corp.com"})),
             db, ctx);
 
-        expect(sql == "(u.age > $1 AND u.email LIKE $2)");
+        expect(sql == R"((u."age" > $1 AND u."email" LIKE $2))");
         expect(ctx.params.size() == 2_u);
         expect(ctx.params[0] == "18");
         expect(ctx.params[1] == "%@corp.com");
@@ -253,7 +253,7 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
             atlas::or_(atlas::eq(&User::id, 1), atlas::eq(&User::id, 2)),
             db, ctx);
 
-        expect(sql == "(u.id = $1 OR u.id = $2)");
+        expect(sql == R"((u."id" = $1 OR u."id" = $2))");
     };
 
     "serialize_predicate not_ emits NOT (...)"_test = [] {
@@ -262,7 +262,7 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
         auto sql = atlas::serialize_predicate(
             atlas::not_(atlas::eq(&User::id, 0)), db, ctx);
 
-        expect(sql == "NOT (u.id = $1)");
+        expect(sql == R"(NOT (u."id" = $1))");
     };
 
     "serialize_predicate nested and_/or_"_test = [] {
@@ -275,7 +275,7 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
             ),
             db, ctx);
 
-        expect(sql == "((u.id = $1 OR u.id = $2) AND u.age > $3)");
+        expect(sql == R"(((u."id" = $1 OR u."id" = $2) AND u."age" > $3))");
         expect(ctx.params.size() == 3_u);
     };
 
@@ -286,7 +286,7 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
     "serialize_aggregate COUNT(col)"_test = [] {
         auto db = make_db();
         auto sql = atlas::serialize_aggregate(atlas::count(&User::id), db);
-        expect(sql == "COUNT(u.id)");
+        expect(sql == R"(COUNT(u."id"))");
     };
 
     "serialize_aggregate COUNT(*)"_test = [] {
@@ -298,24 +298,24 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
     "serialize_aggregate SUM(score)"_test = [] {
         auto db = make_db();
         auto sql = atlas::serialize_aggregate(atlas::sum(&User::score), db);
-        expect(sql == "SUM(u.score)");
+        expect(sql == R"(SUM(u."score"))");
     };
 
     "serialize_aggregate AVG(score)"_test = [] {
         auto db = make_db();
         auto sql = atlas::serialize_aggregate(atlas::avg(&User::score), db);
-        expect(sql == "AVG(u.score)");
+        expect(sql == R"(AVG(u."score"))");
     };
 
     "serialize_aggregate MIN(age)"_test = [] {
         auto db = make_db();
         auto sql = atlas::serialize_aggregate(atlas::min(&User::age), db);
-        expect(sql == "MIN(u.age)");
+        expect(sql == R"(MIN(u."age"))");
     };
 
     "serialize_aggregate MAX(age)"_test = [] {
         auto db = make_db();
         auto sql = atlas::serialize_aggregate(atlas::max(&User::age), db);
-        expect(sql == "MAX(u.age)");
+        expect(sql == R"(MAX(u."age"))");
     };
 };

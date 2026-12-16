@@ -22,6 +22,7 @@
 #include "atlas/query/aggregate.hpp"
 #include "atlas/query/expr.hpp"
 #include "atlas/query/predicate.hpp"
+#include "atlas/schema/identifier.hpp"
 #include "atlas/schema/serde.hpp"
 #include "atlas/schema/storage.hpp"
 #include "atlas/schema/type_traits.hpp"
@@ -52,7 +53,7 @@ struct serialize_context {
 // alias for that instance. Example:
 //
 //   struct mgr { static constexpr std::string_view alias = "m"; };
-//   col<mgr>(&Employee::id)  ->  serialised as "m.id"
+//   col<mgr>(&Employee::id)  ->  serialised as m."id"
 
 namespace detail {
 
@@ -66,7 +67,7 @@ concept has_alias = requires {
 // ---------------------------------------------------------------------------
 // serialize_column_ref<Entity, T, Tag, Tables...>
 // ---------------------------------------------------------------------------
-// Returns the qualified SQL column name, e.g. "u.email" or "m.id".
+// Returns the qualified SQL column name, e.g. u."email" or m."id".
 //
 // Alias resolution:
 //   - If Tag is void (non-self-join, default): alias = first lowercase
@@ -88,14 +89,13 @@ template <typename Entity, typename T, typename Tag, typename... Tables>
     } else {
         alias = std::string{static_cast<char>(std::tolower(static_cast<unsigned char>(table.name[0])))};
     }
-    std::string col_name{table.find_column(ref.ptr).name};
-    return alias + "." + col_name;
+    return alias + "." + detail::quote_identifier(table.find_column(ref.ptr).name);
 }
 
 // ---------------------------------------------------------------------------
 // serialize_aggregate<AggExpr, Tables...>
 // ---------------------------------------------------------------------------
-// Returns the SQL aggregate fragment, e.g. "COUNT(u.id)" or "COUNT(*)".
+// Returns the SQL aggregate fragment, e.g. COUNT(u."id") or COUNT(*).
 
 template <typename AggExpr, typename... Tables>
     requires is_aggregate<AggExpr>

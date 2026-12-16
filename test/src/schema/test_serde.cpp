@@ -4,6 +4,7 @@
 #include "atlas/schema/constraints.hpp"
 #include "atlas/schema/serde.hpp"
 #include "atlas/schema/table.hpp"
+#include "atlas/postgres/codec.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -43,6 +44,21 @@ struct mock_result {
         const auto& cell = row[static_cast<std::size_t>(c)];
         if (!cell) return std::nullopt;
         return std::string_view{*cell};
+    }
+};
+
+struct expected_result {
+    std::vector<std::vector<std::optional<std::string>>> rows;
+
+    auto get(std::size_t row, std::size_t column) const
+        -> std::expected<std::optional<std::string_view>, atlas::pg::error> {
+        if (row >= rows.size() || column >= rows[row].size()) {
+            return std::unexpected(atlas::pg::error{"cell out of range", atlas::pg::errc::invalid_argument});
+        }
+        if (!rows[row][column]) {
+            return std::optional<std::string_view>{};
+        }
+        return std::optional<std::string_view>{std::string_view{*rows[row][column]}};
     }
 };
 
@@ -155,5 +171,26 @@ ut::suite<"schema/serde"> serde_suite = [] {
         expect(restored.id == original.id);
         expect(restored.user_id == original.user_id);
         expect(restored.title == original.title);
+    };
+
+    "decode_row consumes the expected-based pg result contract"_test = [] {
+        auto table = make_user_table();
+        expected_result result{{{{"7"}, {"Diego"}, {"diego@example.com"}, {"9.5"}}}};
+
+        auto user = atlas::decode_row<User>(result, 0, table);
+
+        expect(user.has_value() >> fatal);
+        expect(user->id == 7);
+        expect(user->name == "Diego");
+    };
+
+    "decode_row propagates invalid cells"_test = [] {
+        auto table = make_user_table();
+        expected_result result{{{{"invalid"}, {"Diego"}, {"diego@example.com"}, {"9.5"}}}};
+
+        auto user = atlas::decode_row<User>(result, 0, table);
+
+        expect(!user.has_value());
+        expect(user.error().code == atlas::pg::errc::decoding_failure);
     };
 };

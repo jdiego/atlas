@@ -121,7 +121,7 @@ ut::suite<"query/update"> update_suite = [] {
         auto sql = q.to_sql(db);
         auto prm = q.params(db);
 
-        expect(sql == "UPDATE users SET name = $1 WHERE id = $2");
+        expect(sql == R"(UPDATE "users" SET "name" = $1 WHERE "id" = $2)");
         expect(prm == std::vector<std::string>{"Alice2", "1"});
     };
 
@@ -134,7 +134,7 @@ ut::suite<"query/update"> update_suite = [] {
         auto sql = q.to_sql(db);
         auto prm = q.params(db);
 
-        expect(sql == "UPDATE users SET name = $1, email = $2 WHERE id = $3");
+        expect(sql == R"(UPDATE "users" SET "name" = $1, "email" = $2 WHERE "id" = $3)");
         expect(prm.size() == 3_u);
         expect(prm[0] == "Bob");
         expect(prm[1] == "b@c.com");
@@ -147,6 +147,6 @@ ut::suite<"query/update"> update_suite = [] {
         auto sql = q.to_sql(db);
 
         expect(sql.find("WHERE") == std::string::npos);
-        expect(sql.find("UPDATE users") != std::string::npos);
+        expect(sql.find(R"(UPDATE "users")") != std::string::npos);
     };
 };

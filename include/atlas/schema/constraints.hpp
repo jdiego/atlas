@@ -27,6 +27,7 @@ namespace atlas {
 struct primary_key_t {};
 struct not_null_t    {};
 struct unique_t      {};
+struct generated_t   {};
 
 // Carries a default value of type T.
 template<typename T>
@@ -50,6 +51,7 @@ struct references_t {
 constexpr auto primary_key() noexcept -> primary_key_t { return {}; }
 constexpr auto not_null()    noexcept -> not_null_t    { return {}; }
 constexpr auto unique()      noexcept -> unique_t      { return {}; }
+constexpr auto generated() noexcept -> generated_t { return {}; }
 
 template<typename T>
 constexpr auto default_value(T&& v) -> default_value_t<std::remove_cvref_t<T>> {
@@ -94,6 +96,9 @@ template<typename C>
 concept is_unique = std::same_as<std::remove_cvref_t<C>, unique_t>;
 
 template<typename C>
+concept is_generated = std::same_as<std::remove_cvref_t<C>, generated_t>;
+
+template<typename C>
 concept is_default_value = detail::is_default_value_impl<std::remove_cvref_t<C>>::value;
 
 template<typename C>
@@ -104,6 +109,7 @@ concept is_constraint =
     is_primary_key<C>  ||
     is_not_null_constraint<C>     ||
     is_unique<C>       ||
+    is_generated<C>    ||
     is_default_value<C>||
     is_references<C>;
 

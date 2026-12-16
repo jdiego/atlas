@@ -17,6 +17,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,9 @@ struct pg_uuid {
 // ---------------------------------------------------------------------------
 template<typename T>
 struct pg_type;
+
+template<typename T>
+struct pg_type<std::optional<T>> : pg_type<T> {};
 
 // ---------------------------------------------------------------------------
 // Specializations
@@ -122,6 +126,15 @@ inline constexpr bool is_specialization_of<Template, Template<Args...>> = true;
 
 namespace detail {
     template <typename> inline constexpr bool always_false = false;
+
+    template<typename T>
+    struct is_optional_impl : std::false_type {};
+
+    template<typename T>
+    struct is_optional_impl<std::optional<T>> : std::true_type {};
+
+    template<typename T>
+    inline constexpr bool is_optional_v = is_optional_impl<std::remove_cvref_t<T>>::value;
 }
 
 } // namespace atlas

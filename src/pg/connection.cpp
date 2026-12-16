@@ -1,4 +1,5 @@
 #include "atlas/pg/connection.hpp"
+#include "detail/result_error.hpp"
 #include "detail/result_handle_adopter.hpp"
 
 #include <libpq-fe.h>
@@ -28,8 +29,8 @@ struct prepared_params {
     return message;
 }
 
-[[nodiscard]] auto make_error(std::string message, errc code = errc::unknown, std::string sqlstate = {}) -> error {
-    return error{trim_message(std::move(message)), std::move(sqlstate), code};
+[[nodiscard]] auto make_error(std::string message, errc code = errc::unknown) -> error {
+    return error{trim_message(std::move(message)), code};
 }
 
 [[nodiscard]] auto make_handle_error(std::string_view label) -> error {
@@ -48,23 +49,6 @@ struct prepared_params {
     }
 
     return make_error(std::string{message}, errc::connection_failure);
-}
-
-[[nodiscard]] auto make_result_error(PGresult *handle) -> error {
-    std::string sqlstate{};
-    if (handle != nullptr) {
-        if (const auto *field = PQresultErrorField(handle, PG_DIAG_SQLSTATE); field != nullptr) {
-            sqlstate = field;
-        }
-    }
-
-    const auto code = sqlstate.empty() ? errc::unknown : sqlstate_to_errc(sqlstate);
-    const auto *message = handle != nullptr ? PQresultErrorMessage(handle) : nullptr;
-    if (message == nullptr || message[0] == '\0') {
-        return make_error("libpq command failed", code, std::move(sqlstate));
-    }
-
-    return make_error(std::string{message}, code, std::move(sqlstate));
 }
 
 [[nodiscard]] auto copy_c_string_argument(std::string_view value, std::string_view label)
@@ -237,7 +221,7 @@ struct connection::impl {
             return detail::result_handle_adopter::make(std::move(result_handle));
         }
 
-        return std::unexpected(make_result_error(result_handle.get()));
+        return std::unexpected(detail::make_result_error(result_handle.get()));
     }
 
     detail::connection_handle handle{};

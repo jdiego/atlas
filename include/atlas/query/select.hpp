@@ -432,7 +432,7 @@ struct select_query_impl {
         // itself and the default alias fallback used by column serialization.
         const auto &from_table = db.template get_table<FromEntity>();
         sql += " FROM ";
-        sql += from_table.name;
+        sql += detail::quote_table_name(from_table.name);
         sql += " ";
         sql += alias_for.template operator()<FromTag>(from_table.name);
 
@@ -460,7 +460,7 @@ struct select_query_impl {
                             static_assert(detail::always_false<Join>, "select_query::to_sql(): unsupported join kind");
                         }
 
-                        sql += join_table.name;
+                        sql += detail::quote_table_name(join_table.name);
                         sql += " ";
                         sql += alias_for.template operator()<JoinTag>(join_table.name);
                         sql += " ON ";
