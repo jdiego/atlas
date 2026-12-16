@@ -17,6 +17,7 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace atlas {
 
@@ -70,7 +71,8 @@ struct is_not_null_expr {
     ColRef col;
 };
 
-// Container is expected to be e.g. std::vector<T> or std::initializer_list<T>.
+// Container owns its elements: in() copies whatever range it is given into a
+// std::vector, so a stored query does not refer to the caller's data.
 template <typename ColRef, typename Container>
 struct in_expr {
     ColRef col;
@@ -188,6 +190,22 @@ concept iterable_of =
     std::ranges::range<Container> &&
     std::convertible_to<std::ranges::range_value_t<Container>, T> &&
     postgres_parameter<std::ranges::range_value_t<Container>>;
+
+template <typename Container>
+using owned_values_t = std::vector<std::ranges::range_value_t<std::remove_cvref_t<Container>>>;
+
+template <typename Container>
+[[nodiscard]] constexpr auto own_values(Container &&values) -> owned_values_t<Container> {
+    if constexpr (std::is_same_v<std::remove_cvref_t<Container>, owned_values_t<Container>>) {
+        return std::forward<Container>(values);
+    } else {
+        owned_values_t<Container> owned;
+        for (auto &&value : values) {
+            owned.push_back(value);
+        }
+        return owned;
+    }
+}
 
 } // namespace detail
 
@@ -434,7 +452,7 @@ constexpr auto is_not_null(column_ref<Entity, T, Tag> col) -> is_not_null_expr<c
 
 template <typename Entity, typename T, typename Container>
     requires detail::iterable_of<std::remove_cvref_t<Container>, T>
-constexpr auto in(T Entity::*col, Container &&vals) -> in_expr<column_ref<Entity, T>, std::remove_cvref_t<Container>> {
+constexpr auto in(T Entity::*col, Container &&vals) -> in_expr<column_ref<Entity, T>, detail::owned_values_t<Container>> {
     /*
      * What this function does:
      *   Builds an in_expr node representing "col IN ($1, $2, …)".
@@ -448,21 +466,21 @@ constexpr auto in(T Entity::*col, Container &&vals) -> in_expr<column_ref<Entity
      *     postgres_codec.
      *
      * Postconditions:
-     *   - in_expr::values holds a copy (or move) of vals.
+     *   - in_expr::values owns a copy of the elements, or the moved vector.
      *
      * Pitfalls:
      *   - An empty container must still produce valid SQL: "col IN ()" is a
      *     PostgreSQL error; the serialiser should handle this edge case.
      *
      */
-    return {atlas::col(col), std::forward<Container>(vals)};
+    return {atlas::col(col), detail::own_values(std::forward<Container>(vals))};
 }
 
 template <typename E, typename T, typename Tag, typename Container>
     requires detail::iterable_of<std::remove_cvref_t<Container>, T>
 constexpr auto in(column_ref<E, T, Tag> c, Container &&vals)
-    -> in_expr<column_ref<E, T, Tag>, std::remove_cvref_t<Container>> {
-    return {c, std::forward<Container>(vals)};
+    -> in_expr<column_ref<E, T, Tag>, detail::owned_values_t<Container>> {
+    return {c, detail::own_values(std::forward<Container>(vals))};
 }
 // ---------------------------------------------------------------------------
 // Factory: and_

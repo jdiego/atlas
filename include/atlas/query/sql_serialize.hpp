@@ -8,8 +8,9 @@
 // Design rules:
 //   - No libpq dependency; all output is std::string.
 //   - No exceptions. A failure is recorded in serialize_context, which makes
-//     to_command() return it. to_sql() has no way to report one, so the SQL
-//     carries an embedded "/* ERROR: ... */" marker instead.
+//     to_command() return it. to_sql() has no way to report one: it marks an
+//     unmapped column with "/* ERROR: ... */" and does not show a value that
+//     could not be encoded.
 
 #include <concepts>
 #include <cstdint>
@@ -258,7 +259,8 @@ inline void walk_predicate(const Predicate &pred, const Db &db, serialize_contex
             if (!first) {
                 sql += ", ";
             }
-            sql += ctx.bind(value);
+            // Named because std::vector<bool> yields a proxy, not a bool.
+            sql += ctx.template bind<std::ranges::range_value_t<decltype(pred.values)>>(value);
             first = false;
         }
         sql += ")";

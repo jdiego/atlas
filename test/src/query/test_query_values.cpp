@@ -5,9 +5,13 @@
 #include "atlas/query/builder.hpp"
 #include "atlas/schema/mapping.hpp"
 
+#include <array>
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ut = boost::ut;
@@ -40,12 +44,21 @@ constexpr auto atlas_mapping(Counter *) {
                                       atlas::make_column("id", &Counter::id, atlas::primary_key(), atlas::generated()));
 }
 
+struct Flag {
+    bool on{};
+};
+
+constexpr auto atlas_mapping(Flag *) {
+    return atlas::make_table<Flag>("flags", atlas::make_column("on", &Flag::on));
+}
+
 } // namespace query_values_fixture
 
 ut::suite<"query/values"> query_values_suite = [] {
     using namespace ut;
     using atlas::sql_parameters;
     using query_values_fixture::Counter;
+    using query_values_fixture::Flag;
     using query_values_fixture::Order;
     using query_values_fixture::Status;
     namespace pg = atlas::pg;
@@ -70,6 +83,42 @@ ut::suite<"query/values"> query_values_suite = [] {
                                  .to_command(schema);
         expect(command.has_value() >> fatal);
         expect(command->parameters == sql_parameters{{"1"}, {"2"}});
+    };
+
+    // A query may be stored and rendered later, so it must not refer to the
+    // caller's data. Changing that data first makes a leftover view visible.
+    "a stored query keeps the list it was given"_test = [] {
+        std::vector<std::int64_t> ids{1, 2};
+        const auto query = atlas::remove<Order>().where(atlas::in(&Order::id, std::span{ids}));
+        ids = {8, 9};
+
+        const auto parameters = query.params(schema);
+        expect(parameters.has_value() >> fatal);
+        expect(*parameters == sql_parameters{{"1"}, {"2"}});
+    };
+
+    "a stored query keeps the text it was given"_test = [] {
+        std::string text{"before"};
+        const auto query = atlas::remove<Order>().where(atlas::eq(&Order::note, std::string_view{text}));
+        text.replace(0, text.size(), "after!");
+
+        const auto parameters = query.params(schema);
+        expect(parameters.has_value() >> fatal);
+        expect(*parameters == sql_parameters{{"before"}});
+    };
+
+    "in accepts an initializer list and a list of bool"_test = [] {
+        const auto numbers =
+            atlas::select_all<Order>().where(atlas::in(&Order::id, std::initializer_list<std::int64_t>{3, 4}));
+        const auto parameters = numbers.params(schema);
+        expect(parameters.has_value() >> fatal);
+        expect(*parameters == sql_parameters{{"3"}, {"4"}});
+
+        atlas::serialize_context ctx;
+        const auto flags = atlas::serialize_predicate(
+            atlas::in(&Flag::on, std::array{true, false}), atlas::make_schema<Flag>(), ctx);
+        expect(flags == R"(f."on" IN ($1, $2))");
+        expect(ctx.params == sql_parameters{{"t"}, {"f"}});
     };
 
     "an unmapped member is a mapping failure"_test = [] {
