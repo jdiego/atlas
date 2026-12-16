@@ -621,8 +621,8 @@ parent's exact compiler.
 
 ```bash
 git add test/CMakeLists.txt test/cmake/run_installed_consumer.cmake \
-  docs/superpowers/specs/2026-07-28-ci-stability-design.md \
-  docs/superpowers/plans/2026-07-28-ci-stability.md
+  docs/specs/2026-07-28-ci-stability-design.md \
+  docs/plans/2026-07-28-ci-stability.md
 git commit -m "fix: preserve installed consumer compiler"
 ```
 
