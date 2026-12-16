@@ -1,6 +1,7 @@
 #pragma once
 
 #include "atlas/postgres/codec.hpp"
+#include "atlas/postgres/sql_command.hpp"
 #include "atlas/schema/identifier.hpp"
 #include "atlas/schema/mapping.hpp"
 #include "atlas/schema/validation.hpp"
@@ -12,17 +13,8 @@
 #include <string>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace atlas::detail {
-
-using owned_parameter = std::optional<std::string>;
-using owned_parameters = std::vector<owned_parameter>;
-
-struct crud_command {
-    std::string sql;
-    owned_parameters parameters;
-};
 
 template<typename Table>
 struct crud_table_traits;
@@ -40,7 +32,7 @@ struct crud_table_traits<table_t<Entity, Columns...>> {
 template<typename Table>
 inline constexpr std::size_t primary_key_count_v = crud_table_traits<std::remove_cvref_t<Table>>::primary_key_count;
 
-[[nodiscard]] inline auto next_placeholder(const owned_parameters &parameters) -> std::string {
+[[nodiscard]] inline auto next_placeholder(const sql_parameters &parameters) -> std::string {
     return "$" + std::to_string(parameters.size() + 1);
 }
 
@@ -59,7 +51,7 @@ template<typename Table>
 }
 
 template<typename T>
-[[nodiscard]] auto append_parameter(owned_parameters &parameters, const T &value)
+[[nodiscard]] auto append_parameter(sql_parameters &parameters, const T &value)
     -> std::expected<std::string, pg::error> {
     static_assert(postgres_parameter<T>, "mapped member type has no PostgreSQL parameter codec");
     auto encoded = encode_parameter(value);
@@ -95,9 +87,9 @@ template<typename Member, typename Key>
 }
 
 template<typename Entity>
-[[nodiscard]] auto make_insert_command(const Entity &entity) -> std::expected<crud_command, pg::error> {
+[[nodiscard]] auto make_insert_command(const Entity &entity) -> std::expected<sql_command, pg::error> {
     const auto table = mapping_of<Entity>();
-    crud_command command;
+    sql_command command;
     std::string columns;
     std::string values;
     std::optional<pg::error> failure;
@@ -138,12 +130,12 @@ template<typename Entity>
 }
 
 template<typename Entity, typename Key>
-[[nodiscard]] auto make_find_command(const Key &key) -> std::expected<crud_command, pg::error> {
+[[nodiscard]] auto make_find_command(const Key &key) -> std::expected<sql_command, pg::error> {
     const auto table = mapping_of<Entity>();
     static_assert(primary_key_count_v<decltype(table)> == 1,
                   "find requires an entity mapping with exactly one primary key");
 
-    crud_command command;
+    sql_command command;
     std::optional<pg::error> failure;
     std::string primary_key_name;
 
@@ -174,7 +166,7 @@ template<typename Entity, typename Key>
 }
 
 template<typename Entity>
-[[nodiscard]] auto make_update_command(const Entity &entity) -> std::expected<crud_command, pg::error> {
+[[nodiscard]] auto make_update_command(const Entity &entity) -> std::expected<sql_command, pg::error> {
     const auto table = mapping_of<Entity>();
     using traits = crud_table_traits<std::remove_cvref_t<decltype(table)>>;
     static_assert(traits::primary_key_count == 1,
@@ -182,11 +174,11 @@ template<typename Entity>
     static_assert(traits::updatable_column_count > 0,
                   "update requires at least one non-primary, non-generated column");
 
-    crud_command command;
+    sql_command command;
     std::optional<pg::error> failure;
     std::string assignments;
     std::string primary_key_name;
-    owned_parameter primary_key_parameter;
+    sql_parameter primary_key_parameter;
     bool first = true;
 
     table.for_each_column([&](const auto &column) {
@@ -228,12 +220,12 @@ template<typename Entity>
 }
 
 template<typename Entity, typename Key>
-[[nodiscard]] auto make_remove_command(const Key &key) -> std::expected<crud_command, pg::error> {
+[[nodiscard]] auto make_remove_command(const Key &key) -> std::expected<sql_command, pg::error> {
     const auto table = mapping_of<Entity>();
     static_assert(primary_key_count_v<decltype(table)> == 1,
                   "remove requires an entity mapping with exactly one primary key");
 
-    crud_command command;
+    sql_command command;
     std::optional<pg::error> failure;
     std::string primary_key_name;
 
@@ -263,12 +255,12 @@ template<typename Entity, typename Key>
 }
 
 template<typename Entity>
-[[nodiscard]] auto make_remove_command(const Entity &entity) -> std::expected<crud_command, pg::error> {
+[[nodiscard]] auto make_remove_command(const Entity &entity) -> std::expected<sql_command, pg::error> {
     const auto table = mapping_of<Entity>();
     static_assert(primary_key_count_v<decltype(table)> == 1,
                   "remove requires an entity mapping with exactly one primary key");
 
-    std::optional<std::expected<crud_command, pg::error>> command;
+    std::optional<std::expected<sql_command, pg::error>> command;
     table.for_each_column([&](const auto &column) {
         using column_type = std::remove_cvref_t<decltype(column)>;
         if constexpr (column_type::template has_constraint<primary_key_t>()) {

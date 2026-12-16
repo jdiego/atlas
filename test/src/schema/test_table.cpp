@@ -21,6 +21,7 @@ struct User {
     std::string name{};
     std::string email{};
     double      score{};
+    int32_t     extra{}; // deliberately unmapped
 };
 
 struct Post {
@@ -94,6 +95,13 @@ ut::suite<"schema/table"> table_suite = [] {
         const auto& email_col = atlas::find_column(t, &User::email);
         expect(email_col.name == "email");
         expect(email_col.has_constraint<atlas::unique_t>());
+    };
+
+    "try_find_column reports an unmapped member without throwing"_test = [] {
+        constexpr auto t = atlas::make_table<User>("users", atlas::make_column("id", &User::id));
+        static_assert(t.try_find_column(&User::id)->name == "id");
+        static_assert(!t.try_find_column(&User::extra).has_value());
+        expect(true);
     };
 
     "is_table concept is satisfied for table_t"_test = [] {

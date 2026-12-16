@@ -17,7 +17,7 @@ class session_transaction;
 
 namespace detail {
 
-[[nodiscard]] inline auto parameter_views(const owned_parameters &parameters) -> std::vector<const char *> {
+[[nodiscard]] inline auto parameter_views(const sql_parameters &parameters) -> std::vector<const char *> {
     std::vector<const char *> views;
     views.reserve(parameters.size());
     for (const auto &parameter : parameters) {
@@ -27,7 +27,7 @@ namespace detail {
 }
 
 template<typename Executor>
-[[nodiscard]] auto execute_crud_command(Executor &executor, crud_command &command) -> pg_awaitable<pg::result> {
+[[nodiscard]] auto execute_command(Executor &executor, sql_command &command) -> pg_awaitable<pg::result> {
     const auto views = parameter_views(command.parameters);
     co_return co_await executor.execute(
         command.sql, std::span<const char *const>{views.data(), views.size()});
@@ -44,7 +44,7 @@ template<typename Entity, typename Executor>
     if (!command) {
         co_return std::unexpected(command.error());
     }
-    auto result = co_await execute_crud_command(executor, *command);
+    auto result = co_await execute_command(executor, *command);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -65,7 +65,7 @@ template<typename Entity, typename Key, typename Executor>
     if (!command) {
         co_return std::unexpected(command.error());
     }
-    auto result = co_await execute_crud_command(executor, *command);
+    auto result = co_await execute_command(executor, *command);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -101,7 +101,7 @@ template<typename Entity, typename Executor>
     if (!command) {
         co_return std::unexpected(command.error());
     }
-    auto result = co_await execute_crud_command(executor, *command);
+    auto result = co_await execute_command(executor, *command);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -120,7 +120,7 @@ template<typename Entity, typename Key, typename Executor>
     if (!command) {
         co_return std::unexpected(command.error());
     }
-    auto result = co_await execute_crud_command(executor, *command);
+    auto result = co_await execute_command(executor, *command);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -136,7 +136,7 @@ template<typename Entity, typename Executor>
     if (!command) {
         co_return std::unexpected(command.error());
     }
-    auto result = co_await execute_crud_command(executor, *command);
+    auto result = co_await execute_command(executor, *command);
     if (!result) {
         co_return std::unexpected(result.error());
     }
