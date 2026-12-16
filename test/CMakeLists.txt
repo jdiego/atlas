@@ -22,7 +22,7 @@ include(../cmake/CPM.cmake)
 CPMAddPackage(
     NAME ut
     GITHUB_REPOSITORY boost-ext/ut
-    VERSION  2.3.0
+    VERSION  2.3.1
 )
 
 CPMAddPackage("gh:TheLartians/Format.cmake@1.8.1")
