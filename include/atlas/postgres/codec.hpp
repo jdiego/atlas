@@ -65,6 +65,11 @@ template<typename T>
     return std::optional<std::string>{std::string{buffer.data(), result.ptr}};
 }
 
+// Parse a whole PostgreSQL float4 or float8 text value, independently of the
+// process locale. Empty when the text is malformed or overflows the type.
+[[nodiscard]] auto parse_float(std::string_view text) -> std::optional<float>;
+[[nodiscard]] auto parse_double(std::string_view text) -> std::optional<double>;
+
 [[nodiscard]] inline auto parse_decimal(std::string_view text, std::size_t offset, std::size_t count)
     -> std::optional<int> {
     if (offset + count > text.size()) {
@@ -200,6 +205,7 @@ struct postgres_codec<T> {
 };
 
 template<std::floating_point T>
+    requires(std::same_as<T, float> || std::same_as<T, double>)
 struct postgres_codec<T> {
     [[nodiscard]] static auto encode(T input) -> std::expected<std::optional<std::string>, pg::error> {
         if (!std::isfinite(input)) {
@@ -213,12 +219,17 @@ struct postgres_codec<T> {
         if (!text) {
             return std::unexpected(text.error());
         }
-        T parsed{};
-        const auto result = std::from_chars(text->data(), text->data() + text->size(), parsed);
-        if (result.ec != std::errc{} || result.ptr != text->data() + text->size()) {
+        const auto parsed = [&] {
+            if constexpr (std::same_as<T, float>) {
+                return detail::parse_float(*text);
+            } else {
+                return detail::parse_double(*text);
+            }
+        }();
+        if (!parsed) {
             return std::unexpected(detail::decoding_error("invalid floating-point value: " + std::string{*text}));
         }
-        return parsed;
+        return *parsed;
     }
 };
 

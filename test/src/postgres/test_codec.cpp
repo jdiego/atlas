@@ -3,8 +3,11 @@
 #include "atlas/postgres/codec.hpp"
 
 #include <chrono>
+#include <clocale>
+#include <cmath>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -109,6 +112,45 @@ ut::suite<"postgres/codec"> codec_suite = [] {
         } else {
             expect(decoded.error().code == atlas::pg::errc::decoding_failure);
         }
+    };
+
+    "floating-point values round trip exactly, including the special ones"_test = [] {
+        using limits = std::numeric_limits<double>;
+        for (const double original : {0.1, -1.5, 1e300, limits::max(), limits::denorm_min(), limits::infinity(),
+                                      -limits::infinity()}) {
+            const auto encoded = atlas::encode_parameter(original);
+            expect(encoded.has_value() >> fatal);
+            const auto decoded = atlas::decode_value<double>(**encoded);
+            expect(decoded.has_value() >> fatal) << **encoded;
+            expect(*decoded == original) << **encoded;
+        }
+        const auto single = atlas::decode_value<float>("0.1");
+        expect(single.has_value() >> fatal);
+        expect(*single == 0.1F);
+        const auto not_a_number = atlas::decode_value<double>("NaN");
+        expect(not_a_number.has_value() >> fatal);
+        expect(std::isnan(*not_a_number));
+    };
+
+    "malformed or overflowing floating-point text is a decoding error"_test = [] {
+        for (const std::string_view text : {"", "abc", "1.5x", " 1.5", "+1.5", "0x10", "1,5", "1e999", "-1e999"}) {
+            const auto decoded = atlas::decode_value<double>(text);
+            expect(!decoded.has_value() >> fatal) << text;
+            expect(decoded.error().code == atlas::pg::errc::decoding_failure);
+        }
+        expect(!atlas::decode_value<float>("1e39").has_value());
+    };
+
+    "floating-point decoding ignores the process locale"_test = [] {
+        const std::string previous{std::setlocale(LC_NUMERIC, nullptr)};
+        if (std::setlocale(LC_NUMERIC, "de_DE.UTF-8") == nullptr) {
+            return; // The locale is not installed on this machine.
+        }
+        const auto decoded = atlas::decode_value<double>("1.5");
+        std::setlocale(LC_NUMERIC, previous.c_str());
+
+        expect(decoded.has_value() >> fatal);
+        expect(*decoded == 1.5);
     };
 
     "enums round trip through their underlying integer"_test = [] {
