@@ -2,7 +2,7 @@
 
 Atlas is a modern C++23 ORM and asynchronous PostgreSQL client built around plain entities, external compile-time mappings, and an explicit Data Mapper runtime.
 
-The project is currently in its first implementation phase. The available ORM surface covers mapping, common PostgreSQL codecs, primary-key CRUD, connection pooling, and explicit RAII transactions.
+The project is under active development. The available ORM surface covers mapping, common PostgreSQL codecs, primary-key CRUD, typed queries over one entity, connection pooling, and explicit RAII transactions.
 
 > Plain objects in the domain, static metadata at the boundary, explicit state at runtime.
 
@@ -149,9 +149,36 @@ A key is never narrowed: one that does not fit the mapped integer type returns `
 
 Phase 1 requires exactly one mapped primary key for these operations. Composite primary keys are reserved for a later phase.
 
+## Queries
+
+`select<Entity>()` starts a query for whole entities, on a session or on a transaction handle:
+
+```cpp
+boost::asio::awaitable<atlas::pg_expected<std::vector<app::User>>> reachable_users(atlas::session& db) {
+    co_return co_await db.select<app::User>()
+        .where(atlas::eq(&app::User::active, true))
+        .where(atlas::is_not_null(&app::User::email))
+        .order_by(&app::User::name)
+        .limit(20)
+        .all();
+}
+```
+
+Repeated `where()` calls combine: every predicate must hold. Use `and_`, `or_`, and `not_` to build larger conditions. The available predicates are `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `like`, `in`, `is_null`, and `is_not_null`.
+
+| Call | Successful value | No row | Several rows |
+| --- | --- | --- | --- |
+| `all()` | `std::vector<Entity>` | empty vector | all of them |
+| `first()` | `std::optional<Entity>` | empty optional | the first one |
+| `one()` | `Entity` | `pg::errc::not_found` | `pg::errc::multiple_rows` |
+
+Without `order_by()`, PostgreSQL decides which row comes first. A row that cannot be decoded fails the whole read with `pg::errc::decoding_failure`; Atlas never returns part of a result.
+
+Values in predicates are sent as PostgreSQL parameters, like CRUD values. A query that uses an unmapped member returns `pg::errc::mapping_failure`, and one that uses another entity does not compile.
+
 ## Transactions
 
-Starting a transaction checks out and pins one connection. CRUD inside the transaction must use the returned handle.
+Starting a transaction checks out and pins one connection. CRUD and queries inside the transaction must use the returned handle.
 
 ```cpp
 boost::asio::awaitable<atlas::pg_expected<void>> rename_user(
@@ -180,7 +207,7 @@ boost::asio::awaitable<atlas::pg_expected<void>> rename_user(
 
 If an active transaction handle is destroyed before `commit()`, Atlas schedules a rollback and returns the connection only after cleanup. Explicit `rollback()` and named savepoint operations are also available.
 
-While a session transaction is active, CRUD through the parent session returns `pg::errc::invalid_state`. This prevents operations in one logical transaction from silently using unrelated pooled connections. Nested `session::transaction()` calls are rejected; use `savepoint()`, `rollback_to()`, and `release_savepoint()` on the transaction handle instead.
+While a session transaction is active, CRUD and queries through the parent session return `pg::errc::invalid_state`. This prevents operations in one logical transaction from silently using unrelated pooled connections. Nested `session::transaction()` calls are rejected; use `savepoint()`, `rollback_to()`, and `release_savepoint()` on the transaction handle instead.
 
 ## Errors
 
@@ -256,6 +283,8 @@ The test user needs permission to create and drop temporary databases because re
 
 ## Current boundaries
 
-Phase 1 deliberately does not include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, composite primary keys, prepared-statement caching, or the full typed query execution API. The existing expression and SQL-building layer remains the basis for later query-session integration.
+Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, composite primary keys, or prepared-statement caching.
+
+Sessions run selects over one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` can also build joins, projections, aggregates, and statements that affect many rows, but only as SQL: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
 
 Atlas is PostgreSQL-first: behavior such as `RETURNING`, connection cancellation, transaction cleanup, and SQLSTATE-aware errors is modeled directly rather than hidden behind a lowest-common-denominator database abstraction.
