@@ -1,241 +1,261 @@
-<p align="center">
-  <img src="https://repository-images.githubusercontent.com/254842585/4dfa7580-7ffb11ea-99d0-46b8fe2f4170" height="175" width="auto" />
-</p>
+# Atlas
 
-# Modern C++ Template
+Atlas is a modern C++23 ORM and asynchronous PostgreSQL client built around plain entities, external compile-time mappings, and an explicit Data Mapper runtime.
 
-A C++23 project template with modern CMake (3.25+), reproducible dependency management, and a clean library/binary structure — ready to scaffold your next project.
+The project is currently in its first implementation phase. The available ORM surface covers mapping, common PostgreSQL codecs, primary-key CRUD, connection pooling, and explicit RAII transactions.
 
-## Features
+> Plain objects in the domain, static metadata at the boundary, explicit state at runtime.
 
-- **C++23** with `std::format` and `std::print` — no third-party formatting library required
-- **Modern CMake** (3.25…4.2) with version-range syntax, `FILE_SET HEADERS`, and `CMAKE_VERIFY_INTERFACE_HEADER_SETS`
-- **[CMakePresets.json](https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html)** — `dev`, `release`, `asan`, `tsan`, `coverage`, `warnings-as-errors` presets out of the box
-- **Reproducible dependencies** via [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) with local-cache support
-- **Structured logging** via [spdlog](https://github.com/gabime/spdlog) (configured to use `std::format` internally)
-- **Unit testing** via [boost-ext/ut](https://github.com/boost-ext/ut) — expression-based, no macros
-- **CLI binary** support via [cxxopts](https://github.com/jarro2783/cxxopts) in the standalone target
-- **Installable library** with automatic versioning and `find_package` support via [PackageProject.cmake](https://github.com/TheLartians/PackageProject.cmake)
-- **CI workflows** for Ubuntu, macOS and Windows via [GitHub Actions](https://github.com/features/actions), including standalone and install verification
-- **Code coverage** instrumentation (gcov) with [Codecov](https://codecov.io) CI integration
-- **Static analysis** support via clang-tidy and cppcheck
-- **Compiler cache** support via ccache (`*_ENABLE_CCACHE=ON`)
-- **Code formatting** enforced by [clang-format](https://clang.llvm.org/docs/ClangFormat.html) and [cmake-format](https://github.com/cheshirekow/cmake_format) via [Format.cmake](https://github.com/TheLartians/Format.cmake)
+## Design
+
+Atlas keeps three concerns separate:
+
+- entities are ordinary C++ values with no Atlas base class or persistence methods;
+- mapping descriptors are discovered at compile time through ADL;
+- connections and transaction state live in `pool`, `database`, and `session` objects.
+
+The runtime API is asynchronous and returns `std::expected` inside Boost.Asio awaitables. Database failures and normal outcomes such as “not found” do not require exceptions.
 
 ## Requirements
 
-| Tool | Minimum version |
-|------|----------------|
-| CMake | 3.25 |
-| C++ compiler | GCC 13 / Clang 16 / MSVC 19.38 (full C++23 support) |
-| Git | any recent |
+- CMake 3.25 or newer;
+- a C++23 compiler;
+- Boost.Asio headers;
+- PostgreSQL `libpq` 18 or newer, discoverable through `pkg-config`.
 
-## Project structure
+## Map a plain entity
 
+The mapping function belongs in the entity namespace so Atlas can find it through argument-dependent lookup.
+
+```cpp
+#include <atlas/atlas.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+namespace app {
+
+struct User {
+    std::int64_t id{};
+    std::string name;
+    std::optional<std::string> email;
+    bool active{};
+};
+
+constexpr auto atlas_mapping(User*) {
+    using namespace atlas;
+
+    return make_table<User>(
+        "users",
+        make_column("id", &User::id, primary_key(), generated()),
+        make_column("name", &User::name),
+        make_column("email", &User::email, unique()),
+        make_column("active", &User::active));
+}
+
+} // namespace app
+
+static_assert(atlas::mapped_entity<app::User>);
+constexpr auto users = atlas::mapping_of<app::User>();
+constexpr auto schema = atlas::make_schema<app::User>();
 ```
-.
-├── include/atlas/   # Public headers (installed via FILE_SET)
-│   └── greeter.hpp
-├── src/                          # Library implementation
-│   └── greeter.cpp
-├── test/                         # Standalone test project (also a subdirectory)
-│   └── src/greeter_test.cpp
-├── standalone/                   # Standalone binary project (also a subdirectory)
-│   └── src/main.cpp
-├── all/                          # Meta-project: builds everything (for IDEs)
-│   └── CMakeLists.txt
-├── cmake/                        # Bundled CMake utilities
-│   ├── CPM.cmake
-│   ├── PackageProject.cmake
-│   ├── CompilerWarnings.cmake
-│   ├── StandardSettings.cmake
-│   ├── StaticAnalyzers.cmake
-│   └── version.hpp.in
-├── CMakeLists.txt                # Root: builds library + optional test/standalone
-└── CMakePresets.json
+
+`generated()` excludes the column from inserts and full-object updates. Atlas uses PostgreSQL `RETURNING` to materialize the complete persisted object, including generated values. In generated DDL the column becomes `GENERATED BY DEFAULT AS IDENTITY`, or uses its `default_value()` when it has one.
+
+`std::optional<T>` represents a nullable database value. A non-optional member is emitted as `NOT NULL` by the DDL metadata path.
+
+Atlas quotes every table and column name, so reserved words work and names are case-sensitive: `"Users"` and `"users"` are different tables. Write a schema-qualified table as `"app.users"`; a dot always separates schema from table.
+
+`mapping_of<T>()` rejects an invalid mapping at compile time: duplicate column names, a member mapped twice, an optional primary key, more than one primary key, or a foreign key whose type differs from the column it references.
+
+## Configure the runtime
+
+```cpp
+#include <atlas/atlas.hpp>
+#include <boost/asio/io_context.hpp>
+
+boost::asio::io_context io;
+
+atlas::pool_config config{
+    .url = "host=127.0.0.1 port=5432 dbname=app user=app password=secret",
+    .max_size = 8,
+};
+
+atlas::pool connections{io.get_executor(), std::move(config)};
+atlas::database database{connections};
+atlas::session db{database};
 ```
 
-## Usage
+`pool` owns PostgreSQL connections. `database` is the non-template runtime gateway. `session` supplies typed persistence operations and controls transaction use.
 
-### 1 — Configure & build with presets (recommended)
+## CRUD
+
+All CRUD calls must be awaited. Each successful insert returns a new materialized object; it does not mutate its argument.
+
+```cpp
+boost::asio::awaitable<atlas::pg_expected<void>> create_user(atlas::session& db) {
+    app::User draft{
+        .name = "Diego",
+        .email = "diego@example.com",
+        .active = true,
+    };
+
+    auto inserted = co_await db.insert(draft);
+    if (!inserted) {
+        co_return std::unexpected(inserted.error());
+    }
+
+    auto found = co_await db.find<app::User>(inserted->id);
+    if (!found) {
+        co_return std::unexpected(found.error());
+    }
+    // A successful find contains std::optional<User>; an empty optional is normal.
+
+    auto loaded = co_await db.get<app::User>(inserted->id);
+    if (!loaded) {
+        co_return std::unexpected(loaded.error());
+    }
+
+    loaded->name = "José Diego";
+    auto updated = co_await db.update(*loaded);
+    if (!updated) {
+        co_return std::unexpected(updated.error());
+    }
+
+    auto removed = co_await db.remove<app::User>(loaded->id);
+    if (!removed) {
+        co_return std::unexpected(removed.error());
+    }
+
+    co_return atlas::pg_expected<void>{};
+}
+```
+
+The initial CRUD contract is:
+
+| Operation | Successful value | Missing row |
+| --- | --- | --- |
+| `insert(entity)` | materialized `Entity` | not applicable |
+| `find<Entity>(key)` | `std::optional<Entity>` | empty optional |
+| `get<Entity>(key)` | `Entity` | `pg::errc::not_found` |
+| `update(entity)` | `void` | `pg::errc::not_found` |
+| `remove<Entity>(key)` | `bool` | `false` |
+| `remove(entity)` | `bool` | `false` |
+
+Every user value is sent as a PostgreSQL parameter. CRUD SQL does not concatenate values into statements.
+
+A key is never narrowed: one that does not fit the mapped integer type returns `pg::errc::invalid_argument`.
+
+Phase 1 requires exactly one mapped primary key for these operations. Composite primary keys are reserved for a later phase.
+
+## Transactions
+
+Starting a transaction checks out and pins one connection. CRUD inside the transaction must use the returned handle.
+
+```cpp
+boost::asio::awaitable<atlas::pg_expected<void>> rename_user(
+    atlas::session& db,
+    std::int64_t id) {
+    auto started = co_await db.transaction();
+    if (!started) {
+        co_return std::unexpected(started.error());
+    }
+    auto tx = std::move(*started);
+
+    auto user = co_await tx.get<app::User>(id);
+    if (!user) {
+        co_return std::unexpected(user.error());
+    }
+
+    user->name = "Diego";
+    auto updated = co_await tx.update(*user);
+    if (!updated) {
+        co_return std::unexpected(updated.error());
+    }
+
+    co_return co_await tx.commit();
+}
+```
+
+If an active transaction handle is destroyed before `commit()`, Atlas schedules a rollback and returns the connection only after cleanup. Explicit `rollback()` and named savepoint operations are also available.
+
+While a session transaction is active, CRUD through the parent session returns `pg::errc::invalid_state`. This prevents operations in one logical transaction from silently using unrelated pooled connections. Nested `session::transaction()` calls are rejected; use `savepoint()`, `rollback_to()`, and `release_savepoint()` on the transaction handle instead.
+
+## Errors
+
+`pg::error` carries a `pg::errc` code, the SQLSTATE, and the server's diagnostics: `severity`, `detail`, `hint`, `schema_name`, `table_name`, `column_name`, and `constraint_name`. A diagnostic is empty when PostgreSQL did not report it.
+
+```cpp
+auto inserted = co_await db.insert(user);
+if (!inserted && inserted.error().code == atlas::pg::errc::unique_violation) {
+    handle_conflict(inserted.error().constraint_name);
+}
+```
+
+## Codecs
+
+The public customization point is `atlas::postgres_codec<T>`. Built-in text codecs cover:
+
+- signed and compatible unsigned integers;
+- floating-point values and `bool`;
+- `std::string` and parameter-only `std::string_view`;
+- `std::optional<T>` and SQL `NULL`;
+- `atlas::pg_uuid`;
+- `std::vector<std::uint8_t>`;
+- `std::chrono::system_clock::time_point`;
+- enums through their underlying integral type.
+
+Encoding and decoding return `std::expected`; malformed data and an unexpected SQL `NULL` are reported as `pg::errc::decoding_failure` instead of throwing.
+
+A domain type can opt in by specializing the codec independently from its table mapping:
+
+```cpp
+struct Email {
+    std::string value;
+};
+
+template<>
+struct atlas::postgres_codec<Email> {
+    static auto encode(const Email& email)
+        -> std::expected<std::optional<std::string>, atlas::pg::error> {
+        return email.value;
+    }
+
+    static auto decode(std::optional<std::string_view> text)
+        -> std::expected<Email, atlas::pg::error> {
+        auto value = atlas::postgres_codec<std::string>::decode(text);
+        if (!value) {
+            return std::unexpected(value.error());
+        }
+        return Email{std::move(*value)};
+    }
+};
+```
+
+## Build and test
 
 ```bash
-# Debug build (library + tests + standalone)
-cmake --preset dev
-cmake --build --preset dev
-ctest --preset dev
-
-# Release
-cmake --preset release
-cmake --build --preset release
-
-# AddressSanitizer + UBSan
-cmake --preset asan
-cmake --build --preset asan
-ctest --preset asan
-
-# ThreadSanitizer
-cmake --preset tsan
-cmake --build --preset tsan
-
-# Code coverage
-cmake --preset coverage
-cmake --build --preset coverage
-ctest --preset coverage
-
-# Warnings as errors
-cmake --preset warnings-as-errors
-cmake --build --preset warnings-as-errors
-```
-
-Each preset writes its build artifacts to `build/<preset-name>/`.
-
----
-
-### 2 — Manual CMake (without presets)
-
-```bash
-cmake -B build \
+cmake -S . -B build/dev \
   -DCMAKE_BUILD_TYPE=Debug \
-  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DATLAS_ENABLE_TESTING=ON \
-  -DATLAS_ENABLE_STANDALONE=ON
+  -DATLAS_ENABLE_STANDALONE=OFF
 
-cmake --build build
-ctest --test-dir build --output-on-failure
+cmake --build build/dev
+ctest --test-dir build/dev --output-on-failure
 ```
 
----
-
-### 3 — Library only (as a dependency)
-
-When this project is consumed via `add_subdirectory` or CPM, only the library is built (no tests, no standalone):
+Tests that need PostgreSQL use `ATLAS_TEST_CONNINFO`:
 
 ```bash
-cmake -B build -DATLAS_ENABLE_TESTING=OFF -DATLAS_ENABLE_STANDALONE=OFF
+ATLAS_TEST_CONNINFO='host=127.0.0.1 port=5432 dbname=atlas_test user=atlas password=atlas' \
+  ctest --test-dir build/dev --output-on-failure
 ```
 
-Or via CPM in a consumer project:
+The test user needs permission to create and drop temporary databases because recovery tests exercise reconnection behavior.
 
-```cmake
-CPMAddPackage("gh:your-org/modern-cpp-template@1.0.0")
-target_link_libraries(my_target PRIVATE atlas::atlas)
-```
+## Current boundaries
 
----
+Phase 1 deliberately does not include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, composite primary keys, prepared-statement caching, or the full typed query execution API. The existing expression and SQL-building layer remains the basis for later query-session integration.
 
-### 4 — Test project (standalone)
-
-The `test/` directory is a self-contained CMake project that can be built independently:
-
-```bash
-cmake -B build/test -S test
-cmake --build build/test
-ctest --test-dir build/test --output-on-failure
-```
-
----
-
-### 5 — Standalone binary (standalone)
-
-The `standalone/` directory is also a self-contained project:
-
-```bash
-cmake -B build/standalone -S standalone
-cmake --build build/standalone
-./build/standalone/bin/atlas_app --help
-./build/standalone/bin/atlas_app --name Alice --lang fr
-```
-
----
-
-### 6 — All-in-one (for IDEs)
-
-The `all/` meta-project configures the library, tests, and standalone in a single build tree — useful for IDE indexing:
-
-```bash
-cmake -B build/all -S all
-cmake --build build/all
-ctest --test-dir build/all
-```
-
----
-
-### 7 — Install
-
-```bash
-cmake --preset release
-cmake --build --preset release --target install
-```
-
-Or with a custom prefix:
-
-```bash
-cmake --preset release -DCMAKE_INSTALL_PREFIX=/usr/local
-cmake --build --preset release --target install
-```
-
-After install, downstream projects can use:
-
-```cmake
-find_package(atlas REQUIRED)
-target_link_libraries(my_app PRIVATE atlas::atlas)
-```
-
----
-
-### 8 — Scaffold a new project
-
-Use the rename script to replace the `Greeter` example with your own names:
-
-```bash
-bash scripts/rename_project.sh MyProject
-```
-
-This replaces all occurrences of `Greeter`/`greeter` with `MyProject`/`myproject` in CMakeLists.txt files and renames the include directory.
-
----
-
-## CMake options
-
-| Option | Default | Description |
-|--------|---------|-------------|
-| `ATLAS_ENABLE_TESTING` | `ON` | Build unit tests |
-| `ATLAS_ENABLE_STANDALONE` | `ON` | Build standalone binary |
-| `ATLAS_BUILD_SHARED_LIBS` | `ON` | Build shared library (OFF = static) |
-| `ATLAS_BUILD_HEADERS_ONLY` | `OFF` | Header-only library mode |
-| `ATLAS_WARNINGS_AS_ERRORS` | `OFF` | Treat compiler warnings as errors |
-| `ATLAS_ENABLE_CLANG_TIDY` | `OFF` | Enable clang-tidy static analysis |
-| `ATLAS_ENABLE_CPPCHECK` | `OFF` | Enable cppcheck static analysis |
-| `ATLAS_ENABLE_CCACHE` | `OFF` | Enable ccache for faster rebuilds |
-| `ATLAS_ENABLE_CODE_COVERAGE` | `OFF` | Enable gcov code coverage |
-| `CPM_SOURCE_CACHE` | — | Path to CPM download cache (set as env var to persist across builds) |
-
-## Makefile convenience targets
-
-```bash
-make test         # clean build + run tests (Release)
-make coverage     # gcov coverage report
-make docs         # Doxygen HTML docs
-make install      # install to /tmp/atlas
-make format       # check formatting (clang-format + cmake-format)
-make fix-format   # auto-fix formatting
-make check        # run cppcheck
-make clean        # remove build/
-make update       # download latest CPM.cmake
-```
-
-## Dependencies
-
-| Library | Version | Purpose |
-|---------|---------|---------|
-| [spdlog](https://github.com/gabime/spdlog) | 1.15.0 | Structured logging |
-| [boost-ext/ut](https://github.com/boost-ext/ut) | 2.3.0 | Unit testing (test only) |
-| [cxxopts](https://github.com/jarro2783/cxxopts) | 3.0.0 | CLI argument parsing (standalone only) |
-| [Format.cmake](https://github.com/TheLartians/Format.cmake) | 1.8.1 | Code formatting targets |
-
-All dependencies are managed by CPM.cmake and pinned to specific versions. Set `CPM_SOURCE_CACHE` to avoid re-downloading on clean builds:
-
-```bash
-export CPM_SOURCE_CACHE=~/.cache/cpm
-```
+Atlas is PostgreSQL-first: behavior such as `RETURNING`, connection cancellation, transaction cleanup, and SQLSTATE-aware errors is modeled directly rather than hidden behind a lowest-common-denominator database abstraction.
