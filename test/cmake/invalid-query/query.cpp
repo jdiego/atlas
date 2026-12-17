@@ -2,6 +2,7 @@
 // one of the constants below. Every case but `valid` must be rejected.
 
 #include "atlas/query/select.hpp"
+#include "atlas/query/update.hpp"
 #include "atlas/schema/mapping.hpp"
 
 #include <cstdint>
@@ -23,6 +24,10 @@
 #define optional_values_in_list 11
 #define column_on_the_right 12
 #define operator_with_floating_value 13
+#define null_for_required_column 14
+#define optional_for_required_column 15
+#define floating_assignment_to_integer 16
+#define assignment_from_another_entity 17
 
 namespace fixture {
 
@@ -80,6 +85,14 @@ constexpr auto atlas_mapping(Post *) {
     return atlas::select_all<User>().where(42 == atlas::col(&User::age)).to_command(schema);
 #elif ATLAS_CASE == operator_with_floating_value
     return atlas::select_all<User>().where(atlas::col(&User::age) == 3.7).to_command(schema);
+#elif ATLAS_CASE == null_for_required_column
+    return atlas::update<User>().set(&User::name, std::nullopt).to_command(schema);
+#elif ATLAS_CASE == optional_for_required_column
+    return atlas::update<User>().set(&User::name, std::optional<std::string>{"x"}).to_command(schema);
+#elif ATLAS_CASE == floating_assignment_to_integer
+    return atlas::update<User>().set(&User::age, 3.7).to_command(schema);
+#elif ATLAS_CASE == assignment_from_another_entity
+    return atlas::update<User>().set(&User::id, &Post::id).to_command(schema);
 #endif
 }
 

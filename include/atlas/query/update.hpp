@@ -19,19 +19,22 @@
 #include <variant>
 
 #include "atlas/detail/type_utils.hpp"
+#include "atlas/query/comparison.hpp"
 #include "atlas/query/expr.hpp"
 #include "atlas/query/insert.hpp"
 #include "atlas/query/predicate.hpp"
 #include "atlas/query/sql_serialize.hpp"
+#include "atlas/schema/constraints.hpp"
 #include "atlas/schema/storage.hpp"
 
 namespace atlas {
 
-template<typename Entity, typename T>
-using update_set_clause = detail::set_clause<column_ref<Entity, T>, literal<T>>;
+// Value is a literal, or a column_ref when one column is copied to another.
+template<typename Entity, typename T, typename Value>
+using update_set_clause = detail::set_clause<column_ref<Entity, T>, Value>;
 
-template<typename Entity, typename SetClauses, typename T>
-using update_set_clauses_t = detail::tuple_append_t<SetClauses, update_set_clause<Entity, T>>;
+template<typename Entity, typename SetClauses, typename T, typename Value>
+using update_set_clauses_t = detail::tuple_append_t<SetClauses, update_set_clause<Entity, T, Value>>;
 
 // ---------------------------------------------------------------------------
 // update_query_impl
@@ -46,13 +49,16 @@ struct update_query_impl {
     // -----------------------------------------------------------------------
     // .set(col, val)
     // -----------------------------------------------------------------------
-    template<typename T>
-    auto set(T Entity::* col, T val) && -> update_query_impl<Entity, update_set_clauses_t<Entity, SetClauses, T>, WherePred>
+    // V defaults to T so that .set(&Entity::member, {}) keeps working.
+    template<typename T, typename V = T>
+    auto set(T Entity::* col, V&& val) &&
     {
         /*
          * What this function does:
          *   Appends a SET clause to the UPDATE, pairing the column reference
-         *   with its new value.
+         *   with its new value: a plain value, or another column of Entity.
+         *   comparison.hpp says which values a column accepts. A nullable
+         *   column also accepts std::nullopt and optional values.
          *
          * Key types involved:
          *   - detail::set_clause: defined in insert.hpp; reused here.
@@ -60,18 +66,29 @@ struct update_query_impl {
          *
          * Preconditions:
          *   - At least one .set() call is required before to_sql().
-         *   - col must be registered in the table for Entity.
+         *   - col must be registered in the table for Entity, and must not be
+         *     generated: to_command() returns invalid_argument if it is.
          *
          * Postconditions:
          *   - SetClauses has one additional element.
          *
          */
-        using SetClause = update_set_clause<Entity, T>;
-        auto new_clauses = std::tuple_cat(
-            std::move(set_clauses),
-            std::make_tuple(SetClause{column_ref<Entity,T>{col}, literal<T>{std::move(val)}})
-        );
-        return {std::move(new_clauses), std::move(where_pred)};
+        if constexpr (std::is_member_object_pointer_v<std::remove_cvref_t<V>>) {
+            return std::move(*this).set(col, atlas::col(val));
+        } else {
+            if constexpr (is_column_ref<V>) {
+                static_assert(std::is_same_v<typename std::remove_cvref_t<V>::entity_type, Entity>,
+                              "set() can only read columns of the entity it updates");
+            }
+            using Value = decltype(detail::make_assignment<T>(std::forward<V>(val)));
+            auto new_clauses = std::tuple_cat(
+                std::move(set_clauses),
+                std::make_tuple(update_set_clause<Entity, T, Value>{
+                    column_ref<Entity, T>{col}, detail::make_assignment<T>(std::forward<V>(val))})
+            );
+            return update_query_impl<Entity, update_set_clauses_t<Entity, SetClauses, T, Value>, WherePred>{
+                std::move(new_clauses), std::move(where_pred)};
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -140,9 +157,15 @@ private:
                 if (!first) {
                     set_list += ", ";
                 }
+                const auto column = table.try_find_column(clause.col.ptr);
+                if (column && column->template has_constraint<generated_t>()) {
+                    ctx.fail(pg::error{"set() cannot assign the generated column " +
+                                           detail::quote_identifier(column->name),
+                                       pg::errc::invalid_argument});
+                }
                 set_list += serialize_column_ref(clause.col, db, ctx);
                 set_list += " = ";
-                set_list += ctx.bind(clause.val.value);
+                detail::walk_predicate_rhs<typename decltype(clause.col)::value_type>(clause.val, db, ctx, set_list);
                 first = false;
             };
 

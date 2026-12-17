@@ -130,4 +130,53 @@ ut::suite<"query/comparison"> query_comparison_suite = [] {
         binds(atlas::like(&Account::email, "%@corp.com"), {{"%@corp.com"}});
         binds(atlas::eq(&Account::email, Email{"a@corp.com"}), {{"a@corp.com"}});
     };
+
+    const auto assigns = [](auto query) {
+        return std::move(query).where(atlas::eq(&Account::id, 1)).to_command(atlas::make_schema<Account>());
+    };
+
+    "set converts a value to the column's type"_test = [&] {
+        const auto command = assigns(atlas::update<Account>()
+                                         .set(&Account::name, "Diego")
+                                         .set(&Account::nickname, std::string_view{"Di"})
+                                         .set(&Account::level, 7)
+                                         .set(&Account::balance, 3));
+        expect(command.has_value() >> fatal);
+        expect(command->sql ==
+               R"(UPDATE "accounts" SET "name" = $1, "nickname" = $2, "level" = $3, "balance" = $4 WHERE "id" = $5)");
+        expect(command->parameters == sql_parameters{{"Diego"}, {"Di"}, {"7"}, {"3"}, {"1"}});
+    };
+
+    "set writes NULL and optional values to a nullable column"_test = [&] {
+        const auto command = assigns(atlas::update<Account>()
+                                         .set(&Account::nickname, std::nullopt)
+                                         .set(&Account::parent_id, std::optional<int>{5})
+                                         .set(&Account::parent_id, std::optional<int>{}));
+        expect(command.has_value() >> fatal);
+        expect(command->parameters == sql_parameters{std::nullopt, {"5"}, std::nullopt, {"1"}});
+    };
+
+    "set reports a value that does not fit the column"_test = [&] {
+        const auto plain = assigns(atlas::update<Account>().set(&Account::level, 70000));
+        expect(!plain.has_value() >> fatal);
+        expect(plain.error().code == pg::errc::invalid_argument);
+
+        const auto optional = assigns(atlas::update<Account>().set(
+            &Account::parent_id, std::optional{std::numeric_limits<std::uint64_t>::max()}));
+        expect(!optional.has_value() >> fatal);
+        expect(optional.error().code == pg::errc::invalid_argument);
+    };
+
+    "set can copy another column"_test = [&] {
+        const auto command = assigns(atlas::update<Account>().set(&Account::nickname, &Account::name));
+        expect(command.has_value() >> fatal);
+        expect(command->sql == R"(UPDATE "accounts" SET "nickname" = "name" WHERE "id" = $1)");
+    };
+
+    "set refuses a generated column"_test = [&] {
+        const auto command = assigns(atlas::update<Account>().set(&Account::id, 9));
+        expect(!command.has_value() >> fatal);
+        expect(command.error().code == pg::errc::invalid_argument);
+        expect(command.error().message.contains(R"("id")")) << command.error().message;
+    };
 };

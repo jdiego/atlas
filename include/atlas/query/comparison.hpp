@@ -116,9 +116,9 @@ consteval void explain_value() {
         static_assert(always_false<V>, "a column cannot be compared with NULL or an optional value: "
                                        "use is_null() or is_not_null(), or compare with the contained value");
     } else if constexpr (is_bool_v<V> != is_bool_v<target>) {
-        static_assert(always_false<V>, "bool can only be compared with bool");
+        static_assert(always_false<V>, "bool can only be used with bool");
     } else if constexpr (std::floating_point<value> && std::integral<target>) {
-        static_assert(always_false<V>, "an integer column cannot be compared with a floating-point value");
+        static_assert(always_false<V>, "an integer column does not accept a floating-point value");
     } else {
         static_assert(comparable_with<V, Column>, "the value does not convert to the column's type");
     }
@@ -134,12 +134,35 @@ template <typename Column, typename V>
         return make_operand<Column>(atlas::col(value));
     } else if constexpr (is_column_ref<source>) {
         static_assert(std::same_as<comparison_type_t<Column>, comparison_type_t<typename source::value_type>>,
-                      "columns of different types cannot be compared");
+                      "columns of different types cannot be compared or assigned");
         return source{value.ptr};
     } else {
         explain_value<V, Column>();
         if constexpr (comparable_with<V, Column>) {
             return literal<stored_value_t<Column, V>>{store_value<Column>(std::forward<V>(value))};
+        }
+    }
+}
+
+// The value update().set() gives a column of type Column. The comparison rules
+// apply, except that a nullable column also takes NULL: as std::nullopt or as an
+// optional holding a value the rules accept.
+template <typename Column, typename V>
+[[nodiscard]] constexpr auto make_assignment(V &&value) {
+    using source = std::remove_cvref_t<V>;
+
+    if constexpr (!is_null_value_v<V>) {
+        return make_operand<Column>(std::forward<V>(value));
+    } else if constexpr (!is_optional_v<Column>) {
+        static_assert(always_false<V>, "set() cannot assign NULL or an optional value: the column is not nullable");
+    } else if constexpr (std::same_as<source, std::nullopt_t>) {
+        return literal<std::remove_cv_t<Column>>{std::nullopt};
+    } else {
+        using contained = typename source::value_type;
+        explain_value<contained, Column>();
+        if constexpr (comparable_with<contained, Column>) {
+            using stored = std::optional<stored_value_t<Column, contained>>;
+            return literal<stored>{value ? stored{store_value<Column>(contained{*std::forward<V>(value)})} : stored{}};
         }
     }
 }

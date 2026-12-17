@@ -90,7 +90,9 @@ struct serialize_context {
     template <typename Column, typename T>
     [[nodiscard]] auto bind_as(const T &value) -> std::string {
         using target = detail::comparison_type_t<Column>;
-        if constexpr (detail::needs_range_check_v<T, target>) {
+        if constexpr (detail::is_optional_v<T>) {
+            return value ? bind_as<Column>(*value) : bind(std::optional<target>{});
+        } else if constexpr (detail::needs_range_check_v<T, target>) {
             if (!detail::holds_value<target>(value)) {
                 fail(pg::error{"a query value is out of range for the type of its column", pg::errc::invalid_argument});
                 return bind(target{});
