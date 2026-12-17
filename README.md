@@ -172,6 +172,7 @@ A value is compared as the column's type, ignoring `std::optional`:
 | Integer | by integer columns, where one out of range returns `pg::errc::invalid_argument`, and by floating-point columns |
 | Floating point | by floating-point columns only |
 | `bool` | by `bool` columns only |
+| Character, such as `'7'` | never by numeric columns |
 | `std::nullopt` or an optional | never: use `is_null()` or `is_not_null()` |
 | Another column | when both have the same type |
 | Anything else | when it converts implicitly to the column's type, as `"Diego"` does to `std::string` |

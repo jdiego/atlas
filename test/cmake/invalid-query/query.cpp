@@ -28,6 +28,8 @@
 #define optional_for_required_column 15
 #define floating_assignment_to_integer 16
 #define assignment_from_another_entity 17
+#define character_for_integer 18
+#define text_as_integer_list 19
 
 namespace fixture {
 
@@ -93,6 +95,10 @@ constexpr auto atlas_mapping(Post *) {
     return atlas::update<User>().set(&User::age, 3.7).to_command(schema);
 #elif ATLAS_CASE == assignment_from_another_entity
     return atlas::update<User>().set(&User::id, &Post::id).to_command(schema);
+#elif ATLAS_CASE == character_for_integer
+    return atlas::select_all<User>().where(atlas::col(&User::age) == '7').to_command(schema);
+#elif ATLAS_CASE == text_as_integer_list
+    return atlas::select_all<User>().where(atlas::col(&User::age).in("123")).to_command(schema);
 #endif
 }
 

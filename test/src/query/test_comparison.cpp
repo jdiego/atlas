@@ -10,10 +10,12 @@
 
 #include <cstdint>
 #include <expected>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ut = boost::ut;
@@ -22,6 +24,24 @@ namespace comparison_fixture {
 
 struct Email {
     std::string value{};
+};
+
+// Like most JSON types, reads {document} as a list holding one document.
+struct Document {
+    std::string text{};
+
+    Document() = default;
+    explicit Document(std::string value) : text{std::move(value)} {
+    }
+    Document(std::initializer_list<Document> items) {
+        for (const auto &item : items) {
+            text += "[" + item.text + "]";
+        }
+    }
+};
+
+struct manager {
+    static constexpr std::string_view alias = "m";
 };
 
 } // namespace comparison_fixture
@@ -37,6 +57,20 @@ struct atlas::postgres_codec<comparison_fixture::Email> {
     }
 };
 
+template <>
+struct atlas::pg_type<comparison_fixture::Document> {
+    static constexpr std::string_view sql_name = "JSONB";
+    static constexpr atlas::pg_oid oid = 3802;
+};
+
+template <>
+struct atlas::postgres_codec<comparison_fixture::Document> {
+    static auto encode(const comparison_fixture::Document &document)
+        -> std::expected<std::optional<std::string>, atlas::pg::error> {
+        return document.text;
+    }
+};
+
 namespace comparison_fixture {
 
 struct Account {
@@ -49,6 +83,7 @@ struct Account {
     std::optional<std::string> nickname{};
     std::optional<std::int64_t> parent_id{};
     Email email{};
+    std::optional<Document> settings{};
 };
 
 constexpr auto atlas_mapping(Account *) {
@@ -57,7 +92,8 @@ constexpr auto atlas_mapping(Account *) {
         atlas::make_column("level", &Account::level), atlas::make_column("ratio", &Account::ratio),
         atlas::make_column("balance", &Account::balance), atlas::make_column("active", &Account::active),
         atlas::make_column("name", &Account::name), atlas::make_column("nickname", &Account::nickname),
-        atlas::make_column("parent_id", &Account::parent_id), atlas::make_column("email", &Account::email));
+        atlas::make_column("parent_id", &Account::parent_id), atlas::make_column("email", &Account::email),
+        atlas::make_column("settings", &Account::settings));
 }
 
 // The outcome of rendering DELETE ... WHERE predicate.
@@ -178,5 +214,27 @@ ut::suite<"query/comparison"> query_comparison_suite = [] {
         expect(!command.has_value() >> fatal);
         expect(command.error().code == pg::errc::invalid_argument);
         expect(command.error().message.contains(R"("id")")) << command.error().message;
+    };
+
+    "set keeps an optional value that has a list constructor"_test = [&] {
+        using comparison_fixture::Document;
+        const auto command = assigns(atlas::update<Account>().set(
+            &Account::settings, std::optional<Document>{std::in_place, std::string{"{}"}}));
+        expect(command.has_value() >> fatal);
+        expect(command->parameters == sql_parameters{{"{}"}, {"1"}});
+    };
+
+    // UPDATE and DELETE name one table without an alias, so a tag would be lost
+    // and the column read from the row being changed.
+    "update and remove refuse a tagged column"_test = [&] {
+        using comparison_fixture::manager;
+        const auto filter = render(atlas::col<manager>(&Account::active) == false);
+        expect(!filter.has_value() >> fatal);
+        expect(filter.error().code == pg::errc::invalid_argument);
+
+        const auto assignment =
+            assigns(atlas::update<Account>().set(&Account::name, atlas::col<manager>(&Account::name)));
+        expect(!assignment.has_value() >> fatal);
+        expect(assignment.error().code == pg::errc::invalid_argument);
     };
 };

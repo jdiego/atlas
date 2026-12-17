@@ -191,6 +191,11 @@ template <typename Entity, typename T, typename Tag, typename... Tables>
     }
     auto name = detail::quote_identifier(column->name);
     if (ctx.columns == column_style::bare) {
+        // The statement has a single table and no aliases, so a tag would be lost
+        // and the column read from the row being changed.
+        if constexpr (!std::is_void_v<Tag>) {
+            ctx.fail(pg::error{"UPDATE and DELETE cannot use a tagged column: " + name, pg::errc::invalid_argument});
+        }
         return name;
     }
     return detail::table_alias<Tag>(table.name) + "." + name;

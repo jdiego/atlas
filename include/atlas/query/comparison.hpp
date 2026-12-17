@@ -11,7 +11,7 @@
 //     serialize_context::bind_as reports one that is out of range;
 //   - an integer or a floating-point value fits a floating-point column;
 //   - a floating-point value does not fit an integer column;
-//   - bool only goes with bool;
+//   - bool only goes with bool, and a character with no numeric column;
 //   - NULL is not a value to compare with: use is_null() or is_not_null();
 //   - another column must have the same type;
 //   - anything else must convert implicitly to the column's type.
@@ -49,6 +49,10 @@ inline constexpr bool is_null_value_v = is_optional_v<V> || std::same_as<std::re
 template <typename V>
 inline constexpr bool is_bool_v = std::same_as<std::remove_cvref_t<V>, bool>;
 
+template <typename V>
+inline constexpr bool is_character_v =
+    std::integral<std::remove_cvref_t<V>> && !is_bool_v<V> && !range_checkable_integer<std::remove_cvref_t<V>>;
+
 template <typename V, typename Column>
 [[nodiscard]] consteval auto is_comparable_value() -> bool {
     using target = comparison_type_t<Column>;
@@ -61,6 +65,9 @@ template <typename V, typename Column>
     } else if constexpr (std::floating_point<target> &&
                          (std::floating_point<value> || range_checkable_integer<value>)) {
         return true;
+    } else if constexpr (std::is_arithmetic_v<target> && is_character_v<V>) {
+        // '7' would be compared as 55.
+        return std::same_as<value, target>;
     } else if constexpr (std::is_arithmetic_v<target>) {
         // Braces reject a conversion that could change the value, such as one
         // from a class that converts to double.
@@ -119,6 +126,8 @@ consteval void explain_value() {
         static_assert(always_false<V>, "bool can only be used with bool");
     } else if constexpr (std::floating_point<value> && std::integral<target>) {
         static_assert(always_false<V>, "an integer column does not accept a floating-point value");
+    } else if constexpr (is_character_v<V> && std::is_arithmetic_v<target> && !std::same_as<value, target>) {
+        static_assert(always_false<V>, "a numeric column does not accept a character");
     } else {
         static_assert(comparable_with<V, Column>, "the value does not convert to the column's type");
     }
@@ -162,7 +171,8 @@ template <typename Column, typename V>
         explain_value<contained, Column>();
         if constexpr (comparable_with<contained, Column>) {
             using stored = std::optional<stored_value_t<Column, contained>>;
-            return literal<stored>{value ? stored{store_value<Column>(contained{*std::forward<V>(value)})} : stored{}};
+            return literal<stored>{value ? stored{store_value<Column>(static_cast<contained>(*std::forward<V>(value)))}
+                                         : stored{}};
         }
     }
 }

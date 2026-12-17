@@ -21,6 +21,8 @@ expect_rejected(null_for_required_column "the column is not nullable")
 expect_rejected(optional_for_required_column "the column is not nullable")
 expect_rejected(floating_assignment_to_integer "an integer column does not accept a floating-point value")
 expect_rejected(assignment_from_another_entity "set() can only read columns of the entity it updates")
+expect_rejected(character_for_integer "a numeric column does not accept a character")
+expect_rejected(text_as_integer_list "comparable_with")
 
 set(ATLAS_CASES_SOURCE "${CMAKE_CURRENT_LIST_DIR}/invalid-query/execute.cpp")
 
