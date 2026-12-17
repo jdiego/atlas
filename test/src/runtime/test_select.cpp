@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -104,9 +105,10 @@ template<typename Body>
     }());
 }
 
-// Stands in for a session: keeps the SQL each terminal asks it to run.
+// Stands in for a session: keeps the command each terminal asks it to run.
 struct recording_owner {
     std::string sql;
+    atlas::sql_parameters parameters;
 
     auto select() {
         auto query = atlas::select_all<Person>();
@@ -115,7 +117,13 @@ struct recording_owner {
 
     auto run(std::expected<atlas::sql_command, atlas::pg::error> command) -> atlas::pg_awaitable<atlas::pg::result> {
         sql = command ? command->sql : command.error().message;
+        parameters = command ? command->parameters : atlas::sql_parameters{};
         return never_awaited();
+    }
+
+    // Whether the last command limits its rows to `count`.
+    [[nodiscard]] auto read_at_most(std::string_view count) const -> bool {
+        return sql.ends_with(" LIMIT $1") && parameters == atlas::sql_parameters{std::string{count}};
     }
 
 private:
@@ -149,13 +157,13 @@ ut::suite<"runtime/select"> runtime_select_suite = [] {
         (void)owner.select().all();
         expect(!owner.sql.contains("LIMIT")) << owner.sql;
         (void)owner.select().first();
-        expect(owner.sql.ends_with(" LIMIT 1")) << owner.sql;
+        expect(owner.read_at_most("1")) << owner.sql;
         (void)owner.select().one();
-        expect(owner.sql.ends_with(" LIMIT 2")) << owner.sql;
+        expect(owner.read_at_most("2")) << owner.sql;
         (void)owner.select().limit(20).one();
-        expect(owner.sql.ends_with(" LIMIT 2")) << owner.sql;
+        expect(owner.read_at_most("2")) << owner.sql;
         (void)owner.select().limit(1).one();
-        expect(owner.sql.ends_with(" LIMIT 1")) << owner.sql;
+        expect(owner.read_at_most("1")) << owner.sql;
     };
 
     "order_by accepts a column with its direction"_test = [] {

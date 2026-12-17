@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
@@ -144,6 +145,15 @@ template <typename Tag>
         }
         return initial >= 'a' && initial <= 'z' ? std::string{initial} : std::string{"t"};
     }
+}
+
+// Binds the count of a LIMIT or OFFSET, which PostgreSQL reads as a bigint.
+[[nodiscard]] inline auto bind_row_count(std::size_t count, serialize_context &ctx) -> std::string {
+    if (!std::in_range<std::int64_t>(count)) {
+        ctx.fail(pg::error{"a limit or offset is out of range for bigint", pg::errc::invalid_argument});
+        return ctx.bind(std::int64_t{0});
+    }
+    return ctx.bind(static_cast<std::int64_t>(count));
 }
 
 // Turns a finished rendering into a command, or into the failure it recorded.
