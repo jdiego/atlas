@@ -210,6 +210,33 @@ boost::asio::awaitable<atlas::pg_expected<std::uint64_t>> deactivate_unreachable
 auto removed = co_await db.remove<app::User>().all_rows().execute();
 ```
 
+## Prepared statements
+
+Each connection keeps the statements that CRUD and typed queries use, so PostgreSQL parses and analyzes each one once. Nothing has to be done to use them. `pool_config::statement_cache_size` sets how many a connection keeps, 128 by default; the least recently used one is closed to make room.
+
+```cpp
+atlas::pool_config config{
+    .url = "host=127.0.0.1 dbname=app user=app",
+    .statement_cache_size = 0, // off
+};
+```
+
+Set it to zero behind a connection pooler that does not support prepared statements.
+
+Statements are matched by their SQL text. Values, including those of `limit()` and `offset()`, are parameters and do not change it, but `in()` produces one statement per list length. A connection that keeps rotating through more statements than it can hold gains nothing: each call then prepares and closes a statement, which adds two round trips.
+
+After a schema change that alters the type of a selected column, PostgreSQL rejects the statements prepared before it (SQLSTATE `0A000`), and after `DEALLOCATE ALL` it no longer knows them (`26000`). Outside a transaction, Atlas prepares the statement again and retries once. Inside a transaction the error is returned, because PostgreSQL has already aborted the transaction; run it again from the start.
+
+`execute()` with your own SQL does not use the cache. `execute_prepared()` does, and takes the same arguments.
+
+To measure the effect on your server, build the benchmark:
+
+```bash
+cmake -S . -B build/bench -DCMAKE_BUILD_TYPE=Release -DATLAS_ENABLE_BENCHMARKS=ON
+cmake --build build/bench --target atlas_benchmark
+ATLAS_BENCH_CONNINFO='host=127.0.0.1 dbname=atlas_test user=atlas' ./build/bench/bin/atlas_benchmark
+```
+
 ## Transactions
 
 Starting a transaction checks out and pins one connection. CRUD and queries inside the transaction must use the returned handle.
@@ -339,7 +366,7 @@ The test user needs permission to create and drop temporary databases because re
 
 ## Current boundaries
 
-Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, composite primary keys, or prepared-statement caching.
+Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, or composite primary keys.
 
 Sessions run selects, updates, and removals over one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` can also build joins, projections, and aggregates, but only as SQL: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
 

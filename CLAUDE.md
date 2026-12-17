@@ -46,6 +46,10 @@ cmake --build --preset dev --target atlas_test_suite
 ./build/dev/test/atlas_test_suite
 ```
 
+## Benchmark
+
+`benchmark/` is opt-in: configure in Release with `-DATLAS_ENABLE_BENCHMARKS=ON`, then run `atlas_benchmark` with `ATLAS_BENCH_CONNINFO` set. It is the basis for `default_statement_cache_size`.
+
 ## Static analysis
 
 ```bash
@@ -69,6 +73,7 @@ make check
 
 Key types and their roles:
 - **`async_connection`** — wraps a single `PGconn*` with `asio::posix::stream_descriptor`. Non-blocking connect via `PQconnectStart` + poll. Sends queries with `PQsendQueryParams`; drives the read loop with `async_wait` + `PQconsumeInput`.
+- **`execute_prepared`** — beside `execute()` on the connection, lease, pool, transaction and `database`; the runtime layer calls only this one. Each `async_connection` owns a `detail::statement_cache` (`src/async/detail/`), an LRU from SQL text to statement name that does no I/O. A name is listed as abandoned until the server acknowledges its prepare, which keeps the cache correct when a coroutine is cancelled.
 - **`pool`** — manages a fixed-size vector of `async_connection`s, serialised by an `asio::strand`. `acquire()` suspends the coroutine if no connection is free; `release()` dispatches to the strand and hands off to waiters if any are queued.
 - **`pool_connection`** — RAII lease returned by `pool::acquire()`. Destructor calls `pool::release()` automatically; never call release manually.
 - **`transaction`** — RAII transaction wrapping a `pool_connection`. Destructor fire-and-forgets `ROLLBACK` via `co_spawn(..., detached)` if `commit()` was never called.
