@@ -65,6 +65,17 @@ constexpr auto atlas_mapping(Account *) {
         atlas::make_column("Name", &Account::name));
 }
 
+struct Measurement {
+    std::int64_t id{};
+    double value{};
+};
+
+constexpr auto atlas_mapping(Measurement *) {
+    return atlas::make_table<Measurement>("atlas_phase2_measurements",
+                                          atlas::make_column("id", &Measurement::id, atlas::primary_key()),
+                                          atlas::make_column("value", &Measurement::value));
+}
+
 // Tables come from the mapping's own DDL, so these tests also prove that the
 // DDL and the CRUD statements agree with each other.
 template<typename Entity>
@@ -327,7 +338,8 @@ ut::suite<"runtime/session/integration"> session_integration_suite = [] {
         const auto completed = atlas_test::run_on(context, [&]() -> asio::awaitable<bool> {
             expect((co_await session_integration_fixture::prepare_table<User>(pool)) >> fatal);
 
-            // One statement of each kind, with values that differ between rounds.
+            // Values differ between rounds. update<User>() and remove<User>() prepare
+            // nothing, which leaves insert, find, update, select and remove.
             auto use_everything = [](auto &handle, std::size_t round) -> asio::awaitable<bool> {
                 const auto name = "user " + std::to_string(round);
                 auto user = co_await handle.insert(User{0, name, std::nullopt, true, {}});
@@ -360,7 +372,7 @@ ut::suite<"runtime/session/integration"> session_integration_suite = [] {
             };
 
             expect(co_await use_everything(session, 0));
-            expect((co_await statement_count()) == "7");
+            expect((co_await statement_count()) == "5");
             expect(co_await use_everything(session, 1));
             {
                 auto transaction = co_await session.transaction();
@@ -368,7 +380,65 @@ ut::suite<"runtime/session/integration"> session_integration_suite = [] {
                 expect(co_await use_everything(*transaction, 2));
                 expect((co_await transaction->commit()).has_value());
             }
-            expect((co_await statement_count()) == "7");
+            expect((co_await statement_count()) == "5");
+            co_return true;
+        }());
+
+        expect(completed);
+    };
+
+    // A statement prepared for the old type would round 0.1 to a real, and
+    // PostgreSQL reports no error for that.
+    "writes keep their exact values after a column changes type"_test = [&connection] {
+        using session_integration_fixture::Measurement;
+        asio::io_context context;
+        auto configuration = session_integration_fixture::pool_configuration(*connection);
+        configuration.max_size = 1;
+        atlas::pool pool{context.get_executor(), configuration};
+        atlas::database database{pool};
+        atlas::session session{database};
+
+        const auto completed = atlas_test::run_on(context, [&]() -> asio::awaitable<bool> {
+            constexpr std::span<const char *const> no_parameters{};
+            auto alter = [&](std::string type) -> asio::awaitable<bool> {
+                auto altered = co_await pool.execute(
+                    "ALTER TABLE atlas_phase2_measurements ALTER value TYPE " + type, no_parameters);
+                co_return altered.has_value();
+            };
+            auto set_value = [&](double value) {
+                return session.update<Measurement>()
+                    .set(&Measurement::value, value)
+                    .where(atlas::col(&Measurement::id) == 2)
+                    .execute();
+            };
+            auto remove_value = [&](double value) {
+                return session.remove<Measurement>().where(atlas::col(&Measurement::value) == value).execute();
+            };
+            expect((co_await session_integration_fixture::prepare_table<Measurement>(pool)) >> fatal);
+            expect((co_await alter("real")) >> fatal);
+            expect((co_await session.insert(Measurement{1, 0.5})).has_value());
+            expect((co_await session.insert(Measurement{2, 0.5})).has_value());
+            expect((co_await session.update(Measurement{1, 0.5})).has_value());
+            expect((co_await set_value(0.5)).has_value());
+            expect((co_await remove_value(0.25)).has_value());
+            expect((co_await alter("double precision")) >> fatal);
+
+            expect((co_await session.update(Measurement{1, 0.1})).has_value());
+            expect((co_await set_value(0.1)).has_value());
+
+            auto by_entity = co_await session.get<Measurement>(1);
+            auto by_filter = co_await session.get<Measurement>(2);
+            expect((by_entity.has_value() && by_filter.has_value()) >> fatal);
+            // Compared as bool: boost.ut allows doubles a tolerance.
+            const bool entity_is_exact = by_entity->value == 0.1;
+            const bool filter_is_exact = by_filter->value == 0.1;
+            expect(entity_is_exact);
+            expect(filter_is_exact);
+            auto exact = co_await pool.execute("INSERT INTO atlas_phase2_measurements VALUES (3, 0.1)", no_parameters);
+            expect(exact.has_value());
+            auto removed = co_await remove_value(0.1);
+            expect(removed.has_value() >> fatal);
+            expect(*removed == 3_ull);
             co_return true;
         }());
 

@@ -65,7 +65,7 @@ ut::suite<"runtime/crud"> crud_suite = [] {
 
         expect(command.has_value() >> fatal);
         expect(command->sql ==
-               R"(UPDATE "users" SET "name" = $1, "email" = $2, "active" = $3 WHERE "id" = $4 RETURNING 1)");
+               R"(UPDATE "users" SET "name" = $1, "email" = $2, "active" = $3 WHERE "id" = $4 RETURNING "id", "name", "email", "active")");
         expect(command->parameters == atlas::sql_parameters{
                                           {"José Diego"}, {"diego@example.com"}, {"f"}, {"42"}});
     };
@@ -74,7 +74,7 @@ ut::suite<"runtime/crud"> crud_suite = [] {
         const auto command = atlas::detail::make_remove_command<User>(std::int64_t{42});
 
         expect(command.has_value() >> fatal);
-        expect(command->sql == R"(DELETE FROM "users" WHERE "id" = $1 RETURNING 1)");
+        expect(command->sql == R"(DELETE FROM "users" WHERE "id" = $1 RETURNING "id")");
         expect(command->parameters == atlas::sql_parameters{{"42"}});
     };
 

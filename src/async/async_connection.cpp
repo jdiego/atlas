@@ -68,10 +68,18 @@ using cancel_connection_handle = std::unique_ptr<PGcancelConn, cancel_connection
     }
 }
 
-// The errors that mean a cached statement no longer fits the server's state:
-// its plan would return other column types, or the server does not know it.
+// Whether a cached statement no longer fits the server's state: its result would
+// have other column types (0A000), the server does not know it (26000), or it
+// does not pass analysis (class 42), as when a parameter keeps the type that its
+// column had before a schema change.
 [[nodiscard]] auto is_outdated_statement(const pg::error &error) noexcept -> bool {
-    return error.sqlstate == "0A000" || error.sqlstate == "26000";
+    return error.sqlstate == "0A000" || error.sqlstate == "26000" || error.sqlstate.starts_with("42");
+}
+
+// Whether the failure may come from such a parameter, and as well from the value
+// sent: a data exception (class 22), or a type that no longer exists (XX000).
+[[nodiscard]] auto may_be_outdated_statement(const pg::error &error) noexcept -> bool {
+    return error.sqlstate.starts_with("22") || error.sqlstate == "XX000";
 }
 
 } // namespace
@@ -413,11 +421,14 @@ pg_awaitable<pg::result> async_connection::execute_prepared(std::string_view sql
 
     if (const auto *cached = statements_->find(sql); cached != nullptr) {
         auto result = co_await run_statement(*cached, params);
-        if (result || !is_outdated_statement(result.error())) {
+        if (result) {
             co_return result;
         }
-        statements_->discard(sql);
-        if (!transaction_idle()) {
+        const bool outdated = is_outdated_statement(result.error());
+        if (outdated || may_be_outdated_statement(result.error())) {
+            statements_->discard(sql);
+        }
+        if (!outdated || !transaction_idle()) {
             co_return result;
         }
         // The failed command was rolled back, so running it again is safe. The

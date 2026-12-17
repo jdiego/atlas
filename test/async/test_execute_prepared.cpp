@@ -183,6 +183,30 @@ ut::suite<"async/execute_prepared"> execute_prepared_suite = [] {
         }));
     };
 
+    // The server fixes a parameter's type when it prepares the statement.
+    "a parameter whose column changed type recovers"_test = [&url] {
+        expect(run_connected(*url, 8, [](atlas::async_connection &connection) -> asio::awaitable<void> {
+            constexpr std::string_view update = "UPDATE atlas_prepared_retyped SET n = $1";
+            constexpr std::string_view remove = "DELETE FROM atlas_prepared_retyped WHERE k = $1";
+            expect((co_await run_script(connection, {"DROP TABLE IF EXISTS atlas_prepared_retyped",
+                                                     "CREATE TABLE atlas_prepared_retyped (n int, k text)"})) >>
+                   fatal);
+            const std::array<const char *, 1> small{"1"};
+            const std::array<const char *, 1> large{"3000000000"};
+            const std::array<const char *, 1> key{"6f1d8f0e-0000-0000-0000-000000000001"};
+            expect((co_await connection.execute_prepared(update, small)).has_value());
+            expect((co_await connection.execute_prepared(remove, key)).has_value());
+            expect((co_await run_script(connection, {"ALTER TABLE atlas_prepared_retyped ALTER n TYPE bigint, "
+                                                     "ALTER k TYPE uuid USING k::uuid"})));
+
+            // The value itself may be at fault, so this is reported, not retried.
+            expect(sqlstate(co_await connection.execute_prepared(update, large)) == "22003");
+            expect(sqlstate(co_await connection.execute_prepared(update, large)) == "success");
+            // The statement no longer makes sense, whatever the value.
+            expect(sqlstate(co_await connection.execute_prepared(remove, key)) == "success");
+        }));
+    };
+
     "a statement the server forgot is prepared again"_test = [&url] {
         expect(run_connected(*url, 8, [](atlas::async_connection &connection) -> asio::awaitable<void> {
             expect((co_await connection.execute_prepared("SELECT 1", no_params)).has_value());
@@ -261,7 +285,10 @@ ut::suite<"async/execute_prepared"> execute_prepared_suite = [] {
             expect(connection.is_alive() >> fatal);
             expect((co_await run_script(*blocker, {"ROLLBACK"})));
 
+            // In a transaction, where a name the server does not have is an error.
+            expect((co_await run_script(connection, {"BEGIN"})));
             expect((co_await connection.execute_prepared(query, no_params)).has_value());
+            expect((co_await run_script(connection, {"COMMIT"})));
             expect((co_await prepared(connection)) == query);
         }));
     };

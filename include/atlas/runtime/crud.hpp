@@ -209,8 +209,10 @@ template<typename Entity>
         return std::unexpected(std::move(*failure));
     }
     command.parameters.push_back(std::move(primary_key_parameter));
+    // Returning the columns makes PostgreSQL reject a prepared statement whose
+    // parameters still have the types these columns had before a schema change.
     command.sql = "UPDATE " + quote_table_name(table.name) + " SET " + assignments + " WHERE " + primary_key_name +
-                  " = $" + std::to_string(command.parameters.size()) + " RETURNING 1";
+                  " = $" + std::to_string(command.parameters.size()) + " RETURNING " + all_column_names(table);
     return command;
 }
 
@@ -245,7 +247,8 @@ template<typename Entity, typename Key>
     if (failure) {
         return std::unexpected(std::move(*failure));
     }
-    command.sql = "DELETE FROM " + quote_table_name(table.name) + " WHERE " + primary_key_name + " = $1 RETURNING 1";
+    command.sql = "DELETE FROM " + quote_table_name(table.name) + " WHERE " + primary_key_name +
+                  " = $1 RETURNING " + primary_key_name;
     return command;
 }
 

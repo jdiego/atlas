@@ -81,11 +81,18 @@ public:
     // the server parses it once per connection. With a cache of size zero it is
     // execute().
     //
-    // A cached statement can go out of date: the server rejects its plan after
-    // some schema changes (0A000), and forgets it after DEALLOCATE ALL (26000).
-    // Outside a transaction it is prepared again and retried once. Inside one the
-    // error is returned, because the transaction is already aborted; the next
-    // call prepares it again.
+    // A cached statement can go out of date, because the server fixes the types
+    // of its parameters and results when it prepares it. When the server rejects
+    // one (0A000, 26000 or class 42), it is prepared again and retried once, but
+    // not inside a transaction, which is already aborted by then. So do not send
+    // a CALL that commits: a retry would repeat what it committed. After a data
+    // exception (class 22) the error is returned, and the next call prepares the
+    // statement again.
+    //
+    // The server reports nothing when a parameter only loses precision, as when
+    // its column changed from real to double precision. Return the columns that a
+    // parameter is written to or compared with: the server then rejects the
+    // outdated statement.
     [[nodiscard]] pg_awaitable<pg::result> execute_prepared(std::string_view sql, std::span<const char *const> params);
 
     [[nodiscard]] bool is_alive() const noexcept;

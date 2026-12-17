@@ -212,7 +212,7 @@ auto removed = co_await db.remove<app::User>().all_rows().execute();
 
 ## Prepared statements
 
-Each connection keeps the statements that CRUD and typed queries use, so PostgreSQL parses and analyzes each one once. Nothing has to be done to use them. `pool_config::statement_cache_size` sets how many a connection keeps, 128 by default; the least recently used one is closed to make room.
+Each connection keeps the statements that CRUD and `select<Entity>()` use, so PostgreSQL parses and analyzes each one once. Nothing has to be done to use them. `pool_config::statement_cache_size` sets how many a connection keeps, 128 by default; the least recently used one is closed to make room.
 
 ```cpp
 atlas::pool_config config{
@@ -223,11 +223,16 @@ atlas::pool_config config{
 
 Set it to zero behind a connection pooler that does not support prepared statements.
 
-Statements are matched by their SQL text. Values, including those of `limit()` and `offset()`, are parameters and do not change it, but `in()` produces one statement per list length. A connection that keeps rotating through more statements than it can hold gains nothing: each call then prepares and closes a statement, which adds two round trips.
+Statements are matched by their SQL text. Values, including those of `limit()` and `offset()`, are parameters and do not change it, but `in()` produces one statement per list length. A connection that keeps rotating through more statements than it can hold gains nothing: each call then prepares and closes a statement, which adds two round trips. Long lists also take more memory on the server: for queries with hundreds of values, set a smaller cache.
 
-After a schema change that alters the type of a selected column, PostgreSQL rejects the statements prepared before it (SQLSTATE `0A000`), and after `DEALLOCATE ALL` it no longer knows them (`26000`). Outside a transaction, Atlas prepares the statement again and retries once. Inside a transaction the error is returned, because PostgreSQL has already aborted the transaction; run it again from the start.
+PostgreSQL fixes the types of a statement when it prepares it, so a schema change can make a kept statement out of date:
 
-`execute()` with your own SQL does not use the cache. `execute_prepared()` does, and takes the same arguments.
+- PostgreSQL rejects most of them, and Atlas prepares the statement again and retries once. Inside a transaction the error is returned instead, because PostgreSQL has already aborted the transaction; run it again from the start.
+- A value that only fits the new type, such as a large number after `integer` became `bigint`, fails once on each connection, with a data exception such as `22003`. The next call works.
+
+`update<Entity>()` and `remove<Entity>()` without arguments are not kept. They return no columns, so PostgreSQL could not detect that a kept one is out of date, and might round or shift the values it writes.
+
+`execute()` with your own SQL does not use the cache. `execute_prepared()` does, and takes the same arguments. Return the columns that its parameters are written to or compared with, so that PostgreSQL can detect a change of their types.
 
 To measure the effect on your server, build the benchmark:
 
