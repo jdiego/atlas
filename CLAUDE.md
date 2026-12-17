@@ -72,6 +72,7 @@ Key types and their roles:
 - **`pool`** — manages a fixed-size vector of `async_connection`s, serialised by an `asio::strand`. `acquire()` suspends the coroutine if no connection is free; `release()` dispatches to the strand and hands off to waiters if any are queued.
 - **`pool_connection`** — RAII lease returned by `pool::acquire()`. Destructor calls `pool::release()` automatically; never call release manually.
 - **`transaction`** — RAII transaction wrapping a `pool_connection`. Destructor fire-and-forgets `ROLLBACK` via `co_spawn(..., detached)` if `commit()` was never called.
+- **`transaction_options`** — isolation level and access mode, accepted by `session::transaction()`, `database::begin()` and `pool::begin()`. `detail::begin_statement` renders them into `BEGIN`; an unset option keeps the server's default.
 - **`with_timeout`** — races an awaitable against `asio::steady_timer` using `awaitable_operators::||`. Returns `pg::errc::query_canceled` if the timer wins. Has a two-arg overload and a three-arg overload that accepts an external `cancellation_slot`.
 - **`with_retry`** — retries an operation up to `max_attempts` times on retryable errors, acquiring a fresh connection per attempt (because a serialization failure leaves the connection in an aborted transaction). Uses exponential backoff: `base_delay * 2^attempt`, capped at `max_delay`. Acquires shift via `min(attempt, 20)` to prevent overflow.
 - **`async_engine.hpp`** — single convenience re-export header for the entire async layer.

@@ -243,6 +243,28 @@ If an active transaction handle is destroyed before `commit()`, Atlas schedules 
 
 While a session transaction is active, CRUD and queries through the parent session return `pg::errc::invalid_state`. This prevents operations in one logical transaction from silently using unrelated pooled connections. Nested `session::transaction()` calls are rejected; use `savepoint()`, `rollback_to()`, and `release_savepoint()` on the transaction handle instead.
 
+### Isolation level and access mode
+
+`transaction()` accepts the settings to start with:
+
+```cpp
+auto tx = co_await db.transaction({
+    .isolation = atlas::isolation_level::serializable,
+    .access = atlas::access_mode::read_only,
+});
+```
+
+| Option | Values |
+| --- | --- |
+| `isolation` | `read_committed`, `repeatable_read`, `serializable` |
+| `access` | `read_write`, `read_only` |
+
+An option left unset keeps the server's default. The settings are sent with `BEGIN` and apply to that transaction only. `database::begin()` and `pool::begin()` accept them too.
+
+A write in a read-only transaction returns `pg::errc::read_only_transaction`.
+
+Under `repeatable_read` and `serializable`, PostgreSQL can refuse a statement, or the commit itself, with `pg::errc::serialization_failure`. Nothing was saved, so run the whole transaction again, reads included. Roll back or destroy the failed handle first: until then the session does not accept a new transaction. `pg::error::is_retryable()` is true for this error.
+
 ## Errors
 
 `pg::error` carries a `pg::errc` code, the SQLSTATE, and the server's diagnostics: `severity`, `detail`, `hint`, `schema_name`, `table_name`, `column_name`, and `constraint_name`. A diagnostic is empty when PostgreSQL did not report it.
