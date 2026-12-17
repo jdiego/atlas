@@ -346,23 +346,22 @@ ut::suite<"runtime/session/integration"> session_integration_suite = [] {
                 if (!user) {
                     co_return false;
                 }
-                const bool found = (co_await handle.template find<User>(user->id)).has_value();
-                const bool updated = (co_await handle.update(*user)).has_value();
-                const bool selected = (co_await handle.template select<User>()
-                                           .where(atlas::col(&User::name) == name)
-                                           .limit(round + 1)
-                                           .offset(round)
-                                           .all())
-                                          .has_value();
-                const bool changed = (co_await handle.template update<User>()
-                                          .set(&User::active, false)
-                                          .where(atlas::col(&User::name) == name)
-                                          .execute())
-                                         .has_value();
-                const bool removed = (co_await handle.remove(*user)).has_value();
-                const bool cleared =
-                    (co_await handle.template remove<User>().where(atlas::col(&User::name) == name).execute())
-                        .has_value();
+                // Named one by one: GCC 14 rejects (co_await x).has_value() when the
+                // type of x depends on a template parameter.
+                auto found = co_await handle.template find<User>(user->id);
+                auto updated = co_await handle.update(*user);
+                auto selected = co_await handle.template select<User>()
+                                    .where(atlas::col(&User::name) == name)
+                                    .limit(round + 1)
+                                    .offset(round)
+                                    .all();
+                auto changed = co_await handle.template update<User>()
+                                   .set(&User::active, false)
+                                   .where(atlas::col(&User::name) == name)
+                                   .execute();
+                auto removed = co_await handle.remove(*user);
+                auto cleared =
+                    co_await handle.template remove<User>().where(atlas::col(&User::name) == name).execute();
                 co_return found && updated && selected && changed && removed && cleared;
             };
             auto statement_count = [&]() -> asio::awaitable<std::string> {
