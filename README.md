@@ -156,15 +156,27 @@ Phase 1 requires exactly one mapped primary key for these operations. Composite 
 ```cpp
 boost::asio::awaitable<atlas::pg_expected<std::vector<app::User>>> reachable_users(atlas::session& db) {
     co_return co_await db.select<app::User>()
-        .where(atlas::eq(&app::User::active, true))
-        .where(atlas::is_not_null(&app::User::email))
-        .order_by(&app::User::name)
+        .where(atlas::col(&app::User::active) == true && atlas::col(&app::User::email).is_not_null())
+        .order_by(atlas::col(&app::User::name).asc())
         .limit(20)
         .all();
 }
 ```
 
-Repeated `where()` calls combine: every predicate must hold. Use `and_`, `or_`, and `not_` to build larger conditions. The available predicates are `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `like`, `in`, `is_null`, and `is_not_null`.
+`atlas::col()` gives a column the operators `==`, `!=`, `<`, `<=`, `>`, and `>=`, and the members `is_null()`, `is_not_null()`, `like()`, `in()`, `asc()`, and `desc()`. The column is always on the left. Predicates combine with `&&`, `||`, and `!`, and repeated `where()` calls combine too: every one must hold. The same predicates exist as functions that take a member pointer: `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `like`, `in`, `is_null`, `is_not_null`, `and_`, `or_`, and `not_`.
+
+A value is compared as the column's type, ignoring `std::optional`:
+
+| Value | Accepted |
+| --- | --- |
+| Integer | by integer columns, where one out of range returns `pg::errc::invalid_argument`, and by floating-point columns |
+| Floating point | by floating-point columns only |
+| `bool` | by `bool` columns only |
+| `std::nullopt` or an optional | never: use `is_null()` or `is_not_null()` |
+| Another column | when both have the same type |
+| Anything else | when it converts implicitly to the column's type, as `"Diego"` does to `std::string` |
+
+Any other comparison does not compile. `like()` requires a text column: `std::string`, or a domain type whose `atlas::pg_type` is a text type. Predicates keep SQL's NULL semantics, so `!(atlas::col(&app::User::email) == "x")` does not match rows whose email is NULL.
 
 | Call | Successful value | No row | Several rows |
 | --- | --- | --- | --- |
@@ -175,6 +187,27 @@ Repeated `where()` calls combine: every predicate must hold. Use `and_`, `or_`, 
 Without `order_by()`, PostgreSQL decides which row comes first. A row that cannot be decoded fails the whole read with `pg::errc::decoding_failure`; Atlas never returns part of a result.
 
 Values in predicates are sent as PostgreSQL parameters, like CRUD values. A query that uses an unmapped member returns `pg::errc::mapping_failure`, and one that uses another entity does not compile.
+
+### Updating and removing many rows
+
+`update<Entity>()` and `remove<Entity>()`, without arguments, start a statement for every row that matches a filter. `execute()` returns how many rows it affected, as `std::uint64_t`; zero is a success.
+
+```cpp
+boost::asio::awaitable<atlas::pg_expected<std::uint64_t>> deactivate_unreachable(atlas::session& db) {
+    co_return co_await db.update<app::User>()
+        .set(&app::User::active, false)
+        .where(atlas::col(&app::User::email).is_null())
+        .execute();
+}
+```
+
+`set()` accepts the values a comparison does, and a nullable column also accepts `std::nullopt` and optional values. Setting a generated column returns `pg::errc::invalid_argument`.
+
+`execute()` does not compile without a filter. To change a whole table, ask for it with `all_rows()` in place of `where()`:
+
+```cpp
+auto removed = co_await db.remove<app::User>().all_rows().execute();
+```
 
 ## Transactions
 
@@ -285,6 +318,6 @@ The test user needs permission to create and drop temporary databases because re
 
 Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, composite primary keys, or prepared-statement caching.
 
-Sessions run selects over one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` can also build joins, projections, aggregates, and statements that affect many rows, but only as SQL: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
+Sessions run selects, updates, and removals over one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` can also build joins, projections, and aggregates, but only as SQL: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
 
 Atlas is PostgreSQL-first: behavior such as `RETURNING`, connection cancellation, transaction cleanup, and SQLSTATE-aware errors is modeled directly rather than hidden behind a lowest-common-denominator database abstraction.

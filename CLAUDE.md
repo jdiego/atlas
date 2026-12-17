@@ -85,12 +85,14 @@ Key types and their roles:
 - **`storage_t<...Tables>`** — compile-time registry. `get_table<Entity>()` resolves to the matching `table_t` via `consteval` index lookup; static_asserts if the entity is unregistered.
 - **`ddl.hpp`** — generates `CREATE TABLE` SQL. Has two overloads: one without storage (emits a TODO comment for `REFERENCES` clauses) and one with storage (resolves foreign key table/column names via `find_column`).
 - **`postgres/codec.hpp`** — `postgres_codec<T>` is the only way a value reaches SQL or leaves a row; `decode_row` builds an entity from a `pg::result` row using `for_each_column`.
+- **`query/comparison.hpp`** — which values a column can be compared with or set to. Every predicate, operator and `set()` goes through `make_operand` / `make_assignment`; a number out of range for its column fails in `serialize_context::bind_as`.
 - **`to_command(storage)`** — on every query builder: renders once into `sql_command` (SQL plus nullable parameters), or returns the `pg::error` that prevented it. `to_sql()` and `params()` each return one half.
 
 ### Layer 4 — runtime (`database`, `session`, `session_transaction`)
 
 `include/atlas/runtime/`. Non-template handles over a `pool` that run typed CRUD (`crud.hpp`) and queries.
 - **`runtime/select.hpp`** — `entity_select`, returned by `select<Entity>()` on a session or its transaction. `all()`, `first()` and `one()` render before returning, so the awaitable may outlive the builder but not its session.
+- **`runtime/targeted.hpp`** — `entity_update` and `entity_remove`, returned by `update<Entity>()` and `remove<Entity>()` without arguments. `statement_scope` makes `execute()` compile only after `where()` or `all_rows()`.
 
 ### Error handling convention
 
