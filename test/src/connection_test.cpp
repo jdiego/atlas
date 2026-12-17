@@ -280,6 +280,25 @@ ut::suite<"connection/integration/exec"> exec_suite = [] {
         expect(result->command_tag() == "BEGIN"sv);
     };
 
+    "affected_rows counts what a command changed"_test = [] {
+        auto ci = test_conninfo();
+        if (!ci) return;
+
+        auto conn = connection::connect(*ci);
+        expect(conn.has_value() >> fatal);
+        const auto affected = [&conn](const char *sql) {
+            auto result = conn->exec(sql);
+            expect(result.has_value() >> fatal) << sql;
+            return result->affected_rows();
+        };
+
+        expect(affected("CREATE TEMPORARY TABLE counted (n int)") == 0_ull);
+        expect(affected("INSERT INTO counted VALUES (1), (2), (3)") == 3_ull);
+        expect(affected("UPDATE counted SET n = 0 WHERE n > 1") == 2_ull);
+        expect(affected("DELETE FROM counted WHERE n = 9") == 0_ull);
+        expect(atlas::pg::result{}.affected_rows() == 0_ull);
+    };
+
     "exec SELECT 1 returns one row with correct value"_test = [] {
         auto ci = test_conninfo();
         if (!ci) return;

@@ -22,4 +22,14 @@ expect_rejected(optional_for_required_column "the column is not nullable")
 expect_rejected(floating_assignment_to_integer "an integer column does not accept a floating-point value")
 expect_rejected(assignment_from_another_entity "set() can only read columns of the entity it updates")
 
+set(ATLAS_CASES_SOURCE "${CMAKE_CURRENT_LIST_DIR}/invalid-query/execute.cpp")
+
+expect_accepted(valid)
+expect_rejected(update_without_filter "execute() needs .where(...) or .all_rows()")
+expect_rejected(remove_without_filter "execute() needs .where(...) or .all_rows()")
+expect_rejected(where_after_all_rows "where() and all_rows() exclude each other")
+expect_rejected(all_rows_after_where "where() and all_rows() exclude each other")
+expect_rejected(update_without_set "requires at least one .set() call")
+expect_rejected(filter_on_another_entity "Entity is not registered in this storage")
+
 report_cases()
