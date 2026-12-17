@@ -114,10 +114,10 @@ ut::suite<"query/insert"> insert_suite = [] {
 
         auto q   = atlas::insert<User>().value(u);
         auto sql = q.to_sql(db);
-        auto prm = q.params(db);
+        auto prm = q.params(db).value();
 
         expect(sql == R"(INSERT INTO "users" ("id", "name", "email", "age") VALUES ($1, $2, $3, $4))");
-        expect(prm == std::vector<std::string>{"1", "Alice", "alice@corp.com", "30"});
+        expect(prm == atlas::sql_parameters{{"1"}, {"Alice"}, {"alice@corp.com"}, {"30"}});
     };
 
     "full-object insert with default-constructed entity emits zero/empty params"_test = [] {
@@ -125,12 +125,12 @@ ut::suite<"query/insert"> insert_suite = [] {
         User empty{};
         auto q   = atlas::insert<User>().value(empty);
         expect(q.to_sql(db) == R"(INSERT INTO "users" ("id", "name", "email", "age") VALUES ($1, $2, $3, $4))");
-        auto prm = q.params(db);
+        auto prm = q.params(db).value();
 
         expect(prm.size() == 4_u);
         expect(prm[0] == "0");   // id
-        expect(prm[1].empty());  // name
-        expect(prm[2].empty());  // email
+        expect(prm[1] == "");  // name
+        expect(prm[2] == "");  // email
         expect(prm[3] == "0");   // age
     };
 
@@ -144,17 +144,17 @@ ut::suite<"query/insert"> insert_suite = [] {
                        .set(&User::name,  std::string{"Bob"})
                        .set(&User::email, std::string{"bob@corp.com"});
         auto sql = q.to_sql(db);
-        auto prm = q.params(db);
+        auto prm = q.params(db).value();
 
         expect(sql == R"(INSERT INTO "users" ("name", "email") VALUES ($1, $2))");
-        expect(prm == std::vector<std::string>{"Bob", "bob@corp.com"});
+        expect(prm == atlas::sql_parameters{{"Bob"}, {"bob@corp.com"}});
     };
 
     "partial insert with single column"_test = [] {
         auto db  = make_db();
         auto q   = atlas::insert<User>().set(&User::name, std::string{"Anon"});
         auto sql = q.to_sql(db);
-        auto prm = q.params(db);
+        auto prm = q.params(db).value();
 
         expect(sql == R"(INSERT INTO "users" ("name") VALUES ($1))");
         expect(prm.size() == 1_u);

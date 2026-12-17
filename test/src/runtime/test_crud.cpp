@@ -56,7 +56,7 @@ ut::suite<"runtime/crud"> crud_suite = [] {
 
         expect(command.has_value() >> fatal);
         expect(command->sql == R"(SELECT "id", "name", "email", "active" FROM "users" WHERE "id" = $1 LIMIT 2)");
-        expect(command->parameters == atlas::detail::owned_parameters{{"42"}});
+        expect(command->parameters == atlas::sql_parameters{{"42"}});
     };
 
     "update excludes generated and primary-key columns"_test = [] {
@@ -66,7 +66,7 @@ ut::suite<"runtime/crud"> crud_suite = [] {
         expect(command.has_value() >> fatal);
         expect(command->sql ==
                R"(UPDATE "users" SET "name" = $1, "email" = $2, "active" = $3 WHERE "id" = $4 RETURNING 1)");
-        expect(command->parameters == atlas::detail::owned_parameters{
+        expect(command->parameters == atlas::sql_parameters{
                                           {"José Diego"}, {"diego@example.com"}, {"f"}, {"42"}});
     };
 
@@ -75,7 +75,7 @@ ut::suite<"runtime/crud"> crud_suite = [] {
 
         expect(command.has_value() >> fatal);
         expect(command->sql == R"(DELETE FROM "users" WHERE "id" = $1 RETURNING 1)");
-        expect(command->parameters == atlas::detail::owned_parameters{{"42"}});
+        expect(command->parameters == atlas::sql_parameters{{"42"}});
     };
 
     "a key outside the mapped type is rejected instead of naming another row"_test = [] {
@@ -97,6 +97,6 @@ ut::suite<"runtime/crud"> crud_suite = [] {
         const auto command = atlas::detail::make_find_command<crud_fixture::Ticket>(std::uint64_t{42});
 
         expect(command.has_value() >> fatal);
-        expect(command->parameters == atlas::detail::owned_parameters{{"42"}});
+        expect(command->parameters == atlas::sql_parameters{{"42"}});
     };
 };

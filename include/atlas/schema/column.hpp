@@ -8,9 +8,9 @@
 // has_constraint<C>() uses a fold expression over the Constraints pack:
 //   (std::is_same_v<C, Constraints> || ...) — O(1) compile time.
 //
-// get() and set() are the bridge between the DSL layer and runtime serde:
-// they read/write an entity field using the stored member pointer, so serde
-// code never needs to know about the concrete member address directly.
+// get() and set() are the bridge between the DSL layer and the codecs: they
+// read/write an entity field using the stored member pointer, so that code
+// never needs to know about the concrete member address directly.
 
 #include <string_view>
 #include <tuple>

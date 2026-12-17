@@ -136,6 +136,14 @@ if(NOT TEST_USE_INSTALLED_VERSION)
                 -DATLAS_INCLUDE_DIR=${CMAKE_CURRENT_LIST_DIR}/../include
                 -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_invalid_mappings.cmake
         )
+        add_test(
+            NAME atlas_rejects_invalid_queries
+            COMMAND
+                ${CMAKE_COMMAND}
+                -DATLAS_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+                -DATLAS_INCLUDE_DIR=${CMAKE_CURRENT_LIST_DIR}/../include
+                -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_invalid_queries.cmake
+        )
     endif()
     set_tests_properties(
         atlas_package_rejects_old_libpq

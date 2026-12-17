@@ -6,8 +6,8 @@
 // entity_type is exposed as a public alias so that storage_t can map an
 // Entity type to the right table at compile time using if constexpr.
 //
-// for_each_column drives both DDL generation (ddl.hpp) and serde
-// (serde.hpp): it visits every column_t in declaration order, which
+// for_each_column drives both DDL generation (ddl.hpp) and row decoding
+// (postgres/codec.hpp): it visits every column_t in declaration order, which
 // guarantees that SQL column order and parameter array order are identical.
 //
 // find_column is used by references_t resolution in DDL: given a member
@@ -79,12 +79,11 @@ struct table_t {
         }, columns);
     }
 
-    // Return a typed proxy to the column whose member_ptr == ptr.
+    // Return a typed proxy to the column whose member_ptr == ptr, or nullopt
+    // when the member is not mapped.
     template<typename MemberPtr>
-    [[nodiscard]] constexpr auto find_column(MemberPtr ptr) const {
-        using result_type = detail::column_ref<Columns...>;
-
-        std::optional<result_type> found;
+    [[nodiscard]] constexpr auto try_find_column(MemberPtr ptr) const -> std::optional<detail::column_ref<Columns...>> {
+        std::optional<detail::column_ref<Columns...>> found;
 
         [&]<std::size_t... Indices>(std::index_sequence<Indices...>) {
             ([&] {
@@ -97,6 +96,14 @@ struct table_t {
             }(), ...);
         }(std::index_sequence_for<Columns...>{});
 
+        return found;
+    }
+
+    // As try_find_column, for callers that require the column to be mapped.
+    // Runtime code should use try_find_column, which does not throw.
+    template<typename MemberPtr>
+    [[nodiscard]] constexpr auto find_column(MemberPtr ptr) const {
+        const auto found = try_find_column(ptr);
         if (!found) {
             throw "find_column: member pointer not found in this table";
         }

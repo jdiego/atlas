@@ -18,6 +18,8 @@
 //   template parameters, making the "operand" concept structural rather than
 //   concrete.
 
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -127,6 +129,8 @@ inline constexpr bool is_col_ref_v<column_ref<E, T, Tag>> = true;
 //
 // Primary template: any non-member-pointer type V -> literal<remove_cvref_t<V>>
 // Specialisations:
+//   - std::string_view                    ->  literal<std::string>, so a stored
+//                                             query does not refer to the text
 //   - member pointer T Entity::*          ->  column_ref<Entity, T> (Tag=void)
 //   - column_ref<Entity, T, Tag>          ->  column_ref<Entity, T, Tag>
 // The column_ref pass-through is what lets self-join ON clauses work:
@@ -141,6 +145,11 @@ struct rhs_operand {
         "use a member data pointer or a value"
     );
     using type = literal<std::remove_cvref_t<V>>;
+};
+
+template<>
+struct rhs_operand<std::string_view> {
+    using type = literal<std::string>;
 };
 
 template<typename Entity, typename T>
@@ -175,6 +184,9 @@ constexpr auto make_rhs(V&& value) -> rhs_operand_t<V>
         // member-pointer field, so brace-init from another column_ref
         // would fail to match the aggregate.
         return rhs_operand_t<V>{value.ptr};
+    }
+    else if constexpr (std::is_same_v<U, std::string_view>) {
+        return rhs_operand_t<V>{std::string{value}};
     }
     else {
         return rhs_operand_t<V>{std::forward<V>(value)};

@@ -2,6 +2,7 @@
 
 #include "atlas/runtime/crud.hpp"
 #include "atlas/runtime/database.hpp"
+#include "atlas/runtime/select.hpp"
 
 #include <cstddef>
 #include <expected>
@@ -17,7 +18,7 @@ class session_transaction;
 
 namespace detail {
 
-[[nodiscard]] inline auto parameter_views(const owned_parameters &parameters) -> std::vector<const char *> {
+[[nodiscard]] inline auto parameter_views(const sql_parameters &parameters) -> std::vector<const char *> {
     std::vector<const char *> views;
     views.reserve(parameters.size());
     for (const auto &parameter : parameters) {
@@ -27,7 +28,7 @@ namespace detail {
 }
 
 template<typename Executor>
-[[nodiscard]] auto execute_crud_command(Executor &executor, crud_command &command) -> pg_awaitable<pg::result> {
+[[nodiscard]] auto execute_command(Executor &executor, sql_command &command) -> pg_awaitable<pg::result> {
     const auto views = parameter_views(command.parameters);
     co_return co_await executor.execute(
         command.sql, std::span<const char *const>{views.data(), views.size()});
@@ -44,7 +45,7 @@ template<typename Entity, typename Executor>
     if (!command) {
         co_return std::unexpected(command.error());
     }
-    auto result = co_await execute_crud_command(executor, *command);
+    auto result = co_await execute_command(executor, *command);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -65,7 +66,7 @@ template<typename Entity, typename Key, typename Executor>
     if (!command) {
         co_return std::unexpected(command.error());
     }
-    auto result = co_await execute_crud_command(executor, *command);
+    auto result = co_await execute_command(executor, *command);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -101,7 +102,7 @@ template<typename Entity, typename Executor>
     if (!command) {
         co_return std::unexpected(command.error());
     }
-    auto result = co_await execute_crud_command(executor, *command);
+    auto result = co_await execute_command(executor, *command);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -120,7 +121,7 @@ template<typename Entity, typename Key, typename Executor>
     if (!command) {
         co_return std::unexpected(command.error());
     }
-    auto result = co_await execute_crud_command(executor, *command);
+    auto result = co_await execute_command(executor, *command);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -136,7 +137,7 @@ template<typename Entity, typename Executor>
     if (!command) {
         co_return std::unexpected(command.error());
     }
-    auto result = co_await execute_crud_command(executor, *command);
+    auto result = co_await execute_command(executor, *command);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -204,10 +205,30 @@ public:
         co_return co_await detail::execute_remove_entity(*database_, entity);
     }
 
+    // Starts a query for whole entities. See entity_select.
+    template<mapped_entity Entity>
+    [[nodiscard]] auto select() {
+        auto query = select_all<Entity>();
+        return entity_select<Entity, session, decltype(query)>{*this, std::move(query)};
+    }
+
     [[nodiscard]] auto transaction() -> pg_awaitable<session_transaction>;
 
 private:
     friend class session_transaction;
+    template<mapped_entity, typename, typename>
+    friend class entity_select;
+
+    // Runs a rendered query, or reports why it could not be rendered.
+    [[nodiscard]] auto run(std::expected<sql_command, pg::error> command) -> pg_awaitable<pg::result> {
+        if (active_transaction_) {
+            co_return std::unexpected(transaction_active_error());
+        }
+        if (!command) {
+            co_return std::unexpected(command.error());
+        }
+        co_return co_await detail::execute_command(*database_, *command);
+    }
 
     [[nodiscard]] static auto transaction_active_error() -> pg::error {
         return pg::error{"use the transaction handle while this session has an active transaction",
@@ -261,6 +282,13 @@ public:
         co_return co_await detail::execute_remove_entity(transaction_, entity);
     }
 
+    // Starts a query for whole entities. See entity_select.
+    template<mapped_entity Entity>
+    [[nodiscard]] auto select() {
+        auto query = select_all<Entity>();
+        return entity_select<Entity, session_transaction, decltype(query)>{*this, std::move(query)};
+    }
+
     [[nodiscard]] auto commit() -> pg_awaitable<void> {
         auto result = co_await transaction_.commit();
         if (result) {
@@ -289,6 +317,15 @@ public:
 
 private:
     friend class session;
+    template<mapped_entity, typename, typename>
+    friend class entity_select;
+
+    [[nodiscard]] auto run(std::expected<sql_command, pg::error> command) -> pg_awaitable<pg::result> {
+        if (!command) {
+            co_return std::unexpected(command.error());
+        }
+        co_return co_await detail::execute_command(transaction_, *command);
+    }
 
     session_transaction(session &owner, atlas::transaction transaction) noexcept
         : owner_{&owner}, transaction_{std::move(transaction)} {

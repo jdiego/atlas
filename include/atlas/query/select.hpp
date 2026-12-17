@@ -13,12 +13,12 @@
 //   be used after the call.
 //
 // Serialisation:
-//   to_sql(db) and params() are NOT constexpr: they traverse the query state
-//   at runtime, accumulate parameter strings, and produce the final SQL
-//   and parameter list.  to_sql() requires the storage_t to resolve table
-//   aliases and column names.
+//   to_command(db) walks the query state once, at runtime, and returns the SQL
+//   with its parameters, or the reason it could not be rendered. It requires
+//   the storage_t to resolve table aliases and column names. to_sql(db) and
+//   params(db) return one half of it.
 
-#include <cctype>
+#include <expected>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,7 +26,6 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
-#include <vector>
 
 #include "atlas/detail/type_utils.hpp"
 #include "atlas/query/expr.hpp"
@@ -115,7 +114,7 @@ struct select_query_impl {
                                  Joins, detail::source_tag_t<detail::qualify_source_t<Source, Tag>>>;
 
     template <typename Predicate>
-    using with_where_t = rebind_t<FromEntity, std::remove_cvref_t<Predicate>, OrderBy, Joins, FromTag>;
+    using with_where_t = rebind_t<FromEntity, detail::combined_predicate_t<WherePred, Predicate>, OrderBy, Joins, FromTag>;
 
     template <typename Entity, typename T, typename Tag = void>
     using with_order_by_t =
@@ -184,24 +183,12 @@ struct select_query_impl {
     auto where(Predicate &&pred) && -> with_where_t<Predicate> {
         /*
          * What this function does:
-         *   Attaches a WHERE predicate to the query.  Replaces any previously
-         *   set predicate (the old WherePred type is discarded in the return
-         *   type).
-         *
-         * Preconditions:
-         *   - p must satisfy is_predicate<Predicate>.
-         *
-         * Postconditions:
-         *   - The returned query's WherePred == std::remove_cvref_t<Predicate>.
-         *
-         * Pitfalls:
-         *   - Calling .where() twice discards the first predicate silently.
-         *     Consider static_assert(!std::is_same_v<WherePred, std::monostate>)
-         *     to warn the developer if desired.
+         *   Attaches a WHERE predicate to the query. Calling it again narrows
+         *   the query: both predicates must hold.
          *
          */
         return {std::move(selected),
-                std::forward<Predicate>(pred),
+                detail::combine_predicates(std::move(where_pred), std::forward<Predicate>(pred)),
                 std::move(order_cols),
                 std::move(joins),
                 limit_n,
@@ -340,50 +327,39 @@ struct select_query_impl {
     }
 
     // -----------------------------------------------------------------------
-    // .to_sql(db)
+    // .to_command(db), .to_sql(db), .params(db)
     // -----------------------------------------------------------------------
-    template <typename... Tables>
-    [[nodiscard]] std::string to_sql(const storage_t<Tables...> &db) const {
-        /*
-         *
-         * What this function does:
-         *   Serialises the entire SELECT query to a parameterised SQL string.
-         *   Delegates to sql_serialize.hpp helpers.
-         *
-         * Key types involved:
-         *   - serialize_context: accumulates $N params (sql_serialize.hpp).
-         *   - serialize_column_ref<Entity, T>: resolves "alias.column_name".
-         *   - serialize_predicate<Pred>: recursively serialises the WHERE tree.
-         *
-         * Preconditions:
-         *   - FromEntity must not be std::monostate (call .from<E>() first).
-         *   - All entities referenced in selected/joins must be in storage.
-         *
-         * Postconditions:
-         *   - Returns a valid parameterised SQL string; ctx.params holds the
-         *     ordered bound values (same order as params() return value).
-         *
-         * Pitfalls:
-         *   - Untagged self-joins still collide on the default alias. Use
-         *     table_instance<Entity, Tag> or the legacy <Entity, Tag> overloads.
-         *   - std::monostate check: use if constexpr (!std::is_same_v<WherePred,
-         *     std::monostate>) to skip the WHERE clause.
-         */
+    // Renders the query once. Fails when it names an unmapped member or holds a
+    // value that its codec cannot encode.
+    template<typename... Tables>
+    [[nodiscard]] auto to_command(const storage_t<Tables...> &db) const -> std::expected<sql_command, pg::error> {
+        serialize_context ctx{};
+        auto sql = render(db, ctx);
+        return detail::finish_command(std::move(sql), std::move(ctx));
+    }
+
+    // The SQL alone, for inspection. Prefer to_command(), which reports errors.
+    template<typename... Tables>
+    [[nodiscard]] auto to_sql(const storage_t<Tables...> &db) const -> std::string {
+        serialize_context ctx{};
+        return render(db, ctx);
+    }
+
+    // The parameters behind $1, $2, … in the order to_command() numbers them.
+    template<typename... Tables>
+    [[nodiscard]] auto params(const storage_t<Tables...> &db) const -> std::expected<sql_parameters, pg::error> {
+        return detail::command_parameters(to_command(db));
+    }
+
+private:
+    template<typename... Tables>
+    [[nodiscard]] auto render(const storage_t<Tables...> &db, serialize_context &ctx) const -> std::string {
         static_assert(!std::is_same_v<FromEntity, std::monostate>,
                       "to_sql function requires .from<Source>() before serialisation");
-
-        auto alias_for = []<typename Tag>(std::string_view table_name) -> std::string {
-            if constexpr (!std::is_void_v<Tag> && detail::has_alias<Tag>) {
-                return std::string(Tag::alias);
-            } else {
-                return std::string{static_cast<char>(std::tolower(static_cast<unsigned char>(table_name.front())))};
-            }
-        };
 
         static_assert(std::tuple_size_v<Selected> > 0,
                       "select_query::to_sql() requires at least one selected expression");
 
-        serialize_context ctx{};
         std::string sql = "SELECT ";
 
         // `selected` is a heterogeneous tuple of SELECT expressions
@@ -407,17 +383,17 @@ struct select_query_impl {
                     using Expr = std::remove_cvref_t<decltype(expr)>;
                     if constexpr (is_aggregate<Expr>) {
                         emit_separator();
-                        sql += serialize_aggregate(expr, db);
+                        sql += serialize_aggregate(expr, db, ctx);
                     } else if constexpr (is_column_ref<Expr>) {
                         emit_separator();
-                        sql += serialize_column_ref(expr, db);
+                        sql += serialize_column_ref(expr, db, ctx);
                     } else if constexpr (is_all_columns_v<Expr>) {
                         using AllEntity = typename Expr::entity_type;
                         using AllTag = typename Expr::tag_type;
                         const auto &table = db.template get_table<AllEntity>();
                         table.for_each_column([&](const auto &col) {
                             emit_separator();
-                            sql += serialize_column_ref(detail::tagged_column_ref<AllTag>(col.member_ptr), db);
+                            sql += serialize_column_ref(detail::tagged_column_ref<AllTag>(col.member_ptr), db, ctx);
                         });
                     } else {
                         static_assert(detail::always_false<Expr>,
@@ -434,10 +410,10 @@ struct select_query_impl {
         sql += " FROM ";
         sql += detail::quote_table_name(from_table.name);
         sql += " ";
-        sql += alias_for.template operator()<FromTag>(from_table.name);
+        sql += detail::table_alias<FromTag>(from_table.name);
 
         // Emit JOINs before WHERE so placeholders produced by ON predicates
-        // occupy the leading slots in ctx, matching params() traversal order.
+        // occupy the leading slots in ctx.
         if constexpr (std::tuple_size_v<Joins> > 0) {
             std::apply(
                 [&](const auto &...join_nodes) {
@@ -462,7 +438,7 @@ struct select_query_impl {
 
                         sql += detail::quote_table_name(join_table.name);
                         sql += " ";
-                        sql += alias_for.template operator()<JoinTag>(join_table.name);
+                        sql += detail::table_alias<JoinTag>(join_table.name);
                         sql += " ON ";
                         sql += serialize_predicate(join_node.on, db, ctx);
                     };
@@ -493,7 +469,7 @@ struct select_query_impl {
                             sql += ", ";
                         }
 
-                        sql += serialize_column_ref(detail::tagged_column_ref<OrderTag>(clause.col), db);
+                        sql += serialize_column_ref(detail::tagged_column_ref<OrderTag>(clause.col), db, ctx);
                         sql += (clause.ascending ? " ASC" : " DESC");
                         first_order = false;
                     };
@@ -516,31 +492,6 @@ struct select_query_impl {
         }
 
         return sql;
-    }
-
-    // -----------------------------------------------------------------------
-    // .params(db)
-    // -----------------------------------------------------------------------
-    template <typename... Tables>
-    [[nodiscard]] std::vector<std::string> params(const storage_t<Tables...> &) const {
-        /*
-         * Returns the ordered list of bound parameter values matching the
-         * $1, $2, … placeholders emitted by to_sql(db).
-         *
-         * db is accepted for API symmetry with to_sql(db); not used here
-         * because JOIN/WHERE predicates store literal values directly.
-         *
-         * Pitfalls:
-         *   - If to_sql() and params() traverse the AST in different orders the
-         *     parameter indices will be wrong. Share implementation.
-         */
-        serialize_context ctx{};
-        std::apply([&](const auto &...join_nodes) { (detail::collect_predicate_params(join_nodes.on, ctx), ...); },
-                   joins);
-        if constexpr (not std::is_same_v<WherePred, std::monostate>) {
-            detail::collect_predicate_params(where_pred, ctx);
-        }
-        return std::move(ctx.params);
     }
 };
 

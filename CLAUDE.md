@@ -80,11 +80,17 @@ Key types and their roles:
 
 `include/atlas/schema/` and `include/atlas/query/`. Zero heap allocation — all descriptors are `constexpr`-constructible.
 
-- **`column_t<Entity, MemberPtr, ...Constraints>`** — maps a struct field to a SQL column. `member_ptr` drives both DDL generation and serde. `has_constraint<C>()` is a fold expression over the constraint pack.
-- **`table_t<Entity, ...Columns>`** — aggregates columns. `for_each_column(fn)` visits columns in declaration order, which is the same order used by DDL and serde — preserving this invariant is critical.
+- **`column_t<Entity, MemberPtr, ...Constraints>`** — maps a struct field to a SQL column. `member_ptr` drives DDL generation, parameter binding and row decoding. `has_constraint<C>()` is a fold expression over the constraint pack.
+- **`table_t<Entity, ...Columns>`** — aggregates columns. `for_each_column(fn)` visits columns in declaration order, which is the same order used by DDL, SELECT lists and row decoding — preserving this invariant is critical.
 - **`storage_t<...Tables>`** — compile-time registry. `get_table<Entity>()` resolves to the matching `table_t` via `consteval` index lookup; static_asserts if the entity is unregistered.
 - **`ddl.hpp`** — generates `CREATE TABLE` SQL. Has two overloads: one without storage (emits a TODO comment for `REFERENCES` clauses) and one with storage (resolves foreign key table/column names via `find_column`).
-- **`serde.hpp`** — serialises/deserialises entity structs to/from `pg::result` rows using `for_each_column`.
+- **`postgres/codec.hpp`** — `postgres_codec<T>` is the only way a value reaches SQL or leaves a row; `decode_row` builds an entity from a `pg::result` row using `for_each_column`.
+- **`to_command(storage)`** — on every query builder: renders once into `sql_command` (SQL plus nullable parameters), or returns the `pg::error` that prevented it. `to_sql()` and `params()` each return one half.
+
+### Layer 4 — runtime (`database`, `session`, `session_transaction`)
+
+`include/atlas/runtime/`. Non-template handles over a `pool` that run typed CRUD (`crud.hpp`) and queries.
+- **`runtime/select.hpp`** — `entity_select`, returned by `select<Entity>()` on a session or its transaction. `all()`, `first()` and `one()` render before returning, so the awaitable may outlive the builder but not its session.
 
 ### Error handling convention
 
