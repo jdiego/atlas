@@ -225,7 +225,8 @@ public:
         return entity_remove<Entity, session, remove_query<Entity>>{*this, atlas::remove<Entity>()};
     }
 
-    [[nodiscard]] auto transaction() -> pg_awaitable<session_transaction>;
+    // Starts a transaction and pins the session to it. See transaction_options.
+    [[nodiscard]] auto transaction(transaction_options options = {}) -> pg_awaitable<session_transaction>;
 
 private:
     friend class session_transaction;
@@ -375,7 +376,7 @@ private:
     atlas::transaction transaction_;
 };
 
-inline auto session::transaction() -> pg_awaitable<session_transaction> {
+inline auto session::transaction(transaction_options options) -> pg_awaitable<session_transaction> {
     if (active_transaction_) {
         co_return std::unexpected(transaction_active_error());
     }
@@ -404,7 +405,7 @@ inline auto session::transaction() -> pg_awaitable<session_transaction> {
     };
     session_claim claim{active_transaction_};
 
-    auto transaction = co_await database_->begin();
+    auto transaction = co_await database_->begin(options);
     if (!transaction) {
         co_return std::unexpected(transaction.error());
     }

@@ -1,0 +1,32 @@
+#pragma once
+
+#include "atlas/pg/error.hpp"
+
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <string>
+
+namespace atlas {
+
+// PostgreSQL also accepts READ UNCOMMITTED but runs it as READ COMMITTED, so it
+// has no enumerator here.
+enum class isolation_level : std::uint8_t { read_committed, repeatable_read, serializable };
+
+enum class access_mode : std::uint8_t { read_write, read_only };
+
+// Settings for one transaction. An option left unset keeps the server's default.
+struct transaction_options {
+    std::optional<isolation_level> isolation{};
+    std::optional<access_mode> access{};
+};
+
+namespace detail {
+
+// The BEGIN that applies `options`, or invalid_argument when one of them is not
+// a named enumerator: dropping it would start a weaker transaction than asked.
+[[nodiscard]] auto begin_statement(const transaction_options &options) -> std::expected<std::string, pg::error>;
+
+} // namespace detail
+
+} // namespace atlas

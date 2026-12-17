@@ -2,6 +2,7 @@
 
 #include "atlas/async/async_connection.hpp"
 #include "atlas/async/pool_config.hpp"
+#include "atlas/async/transaction_options.hpp"
 #include "atlas/pg/error.hpp"
 #include "atlas/pg/result.hpp"
 
@@ -84,8 +85,9 @@ public:
     // until one is released. Respects pool_config::timeout.
     [[nodiscard]] asio::awaitable<std::expected<pool_connection, pg::error>> acquire();
 
-    // Acquires a connection, sends BEGIN, and returns a transaction.
-    [[nodiscard]] asio::awaitable<std::expected<transaction, pg::error>> begin();
+    // Acquires a connection, sends BEGIN with the given options, and returns a
+    // transaction.
+    [[nodiscard]] asio::awaitable<std::expected<transaction, pg::error>> begin(transaction_options options = {});
 
     // Convenience: acquire + execute + release.
     [[nodiscard]] asio::awaitable<std::expected<pg::result, pg::error>> execute(std::string_view sql,

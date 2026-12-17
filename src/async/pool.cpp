@@ -601,13 +601,19 @@ asio::awaitable<std::expected<pool_connection, pg::error>> pool::acquire() {
     co_return std::move(*lease);
 }
 
-asio::awaitable<std::expected<transaction, pg::error>> pool::begin() {
+asio::awaitable<std::expected<transaction, pg::error>> pool::begin(transaction_options options) {
+    // Rendered first, so an invalid option does not take a connection.
+    auto statement = detail::begin_statement(options);
+    if (!statement) {
+        co_return std::unexpected(statement.error());
+    }
+
     auto conn_res = co_await acquire();
     if (!conn_res) {
         co_return std::unexpected(conn_res.error());
     }
 
-    auto exec_res = co_await conn_res->execute("BEGIN", std::span<const char *const>{});
+    auto exec_res = co_await conn_res->execute(*statement, std::span<const char *const>{});
     if (!exec_res) {
         // The lease destructor returns the connection to the pool.
         co_return std::unexpected(exec_res.error());

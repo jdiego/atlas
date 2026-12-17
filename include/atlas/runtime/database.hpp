@@ -2,6 +2,7 @@
 
 #include "atlas/async/pool.hpp"
 #include "atlas/async/transaction.hpp"
+#include "atlas/async/transaction_options.hpp"
 
 #include <span>
 #include <string_view>
@@ -21,8 +22,8 @@ public:
         return connections_->execute(sql, parameters);
     }
 
-    [[nodiscard]] auto begin() -> pg_awaitable<atlas::transaction> {
-        return connections_->begin();
+    [[nodiscard]] auto begin(transaction_options options = {}) -> pg_awaitable<atlas::transaction> {
+        return connections_->begin(options);
     }
 
 private:
