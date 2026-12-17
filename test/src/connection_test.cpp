@@ -183,6 +183,12 @@ ut::suite<"connection/unit/error_mapping"> error_mapping_suite = [] {
     "25P02 maps to transaction_aborted"_test = [] {
         expect(sqlstate_to_errc("25P02") == errc::transaction_aborted);
     };
+
+    "a write refused by a read-only transaction has its own code and is not retryable"_test = [] {
+        expect(sqlstate_to_errc("25006") == errc::read_only_transaction);
+        const atlas::pg::error refused{"cannot execute INSERT", "25006", sqlstate_to_errc("25006")};
+        expect(!refused.is_retryable());
+    };
 };
 
 ut::suite<"connection/unit/move_semantics"> move_suite = [] {

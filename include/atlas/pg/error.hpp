@@ -25,6 +25,7 @@ enum class errc {
     mapping_failure,
     not_found,
     multiple_rows,
+    read_only_transaction,
 };
 
 [[nodiscard]] inline auto sqlstate_to_errc(std::string_view sqlstate) noexcept -> errc {
@@ -60,6 +61,9 @@ enum class errc {
     }
     if (sqlstate == "42601") {
         return errc::syntax_error;
+    }
+    if (sqlstate == "25006") {
+        return errc::read_only_transaction;
     }
     if (sqlstate == "25P02") {
         return errc::transaction_aborted;
