@@ -316,6 +316,65 @@ ut::suite<"runtime/session/integration"> session_integration_suite = [] {
         expect(completed);
     };
 
+    "CRUD and typed queries reuse their prepared statements"_test = [&connection] {
+        asio::io_context context;
+        auto configuration = session_integration_fixture::pool_configuration(*connection);
+        configuration.max_size = 1;
+        atlas::pool pool{context.get_executor(), configuration};
+        atlas::database database{pool};
+        atlas::session session{database};
+
+        const auto completed = atlas_test::run_on(context, [&]() -> asio::awaitable<bool> {
+            expect((co_await session_integration_fixture::prepare_table<User>(pool)) >> fatal);
+
+            // One statement of each kind, with values that differ between rounds.
+            auto use_everything = [](auto &handle, std::size_t round) -> asio::awaitable<bool> {
+                const auto name = "user " + std::to_string(round);
+                auto user = co_await handle.insert(User{0, name, std::nullopt, true, {}});
+                if (!user) {
+                    co_return false;
+                }
+                const bool found = (co_await handle.template find<User>(user->id)).has_value();
+                const bool updated = (co_await handle.update(*user)).has_value();
+                const bool selected = (co_await handle.template select<User>()
+                                           .where(atlas::col(&User::name) == name)
+                                           .limit(round + 1)
+                                           .offset(round)
+                                           .all())
+                                          .has_value();
+                const bool changed = (co_await handle.template update<User>()
+                                          .set(&User::active, false)
+                                          .where(atlas::col(&User::name) == name)
+                                          .execute())
+                                         .has_value();
+                const bool removed = (co_await handle.remove(*user)).has_value();
+                const bool cleared =
+                    (co_await handle.template remove<User>().where(atlas::col(&User::name) == name).execute())
+                        .has_value();
+                co_return found && updated && selected && changed && removed && cleared;
+            };
+            auto statement_count = [&]() -> asio::awaitable<std::string> {
+                auto count = co_await pool.execute("SELECT count(*) FROM pg_prepared_statements",
+                                                   std::span<const char *const>{});
+                co_return count ? std::string{count->get(0, 0).value().value()} : count.error().message;
+            };
+
+            expect(co_await use_everything(session, 0));
+            expect((co_await statement_count()) == "7");
+            expect(co_await use_everything(session, 1));
+            {
+                auto transaction = co_await session.transaction();
+                expect(transaction.has_value() >> fatal);
+                expect(co_await use_everything(*transaction, 2));
+                expect((co_await transaction->commit()).has_value());
+            }
+            expect((co_await statement_count()) == "7");
+            co_return true;
+        }());
+
+        expect(completed);
+    };
+
     "a constraint violation names the offending constraint"_test = [&connection] {
         asio::io_context context;
         atlas::pool pool{context.get_executor(), session_integration_fixture::pool_configuration(*connection)};

@@ -175,6 +175,15 @@ asio::awaitable<std::expected<pg::result, pg::error>> transaction::execute(std::
     co_return co_await (*conn)->execute(sql, params);
 }
 
+pg_awaitable<pg::result> transaction::execute_prepared(std::string_view sql, std::span<const char *const> params) {
+    auto conn = active_connection();
+    if (!conn) {
+        co_return std::unexpected(conn.error());
+    }
+
+    co_return co_await (*conn)->execute_prepared(sql, params);
+}
+
 // ── Savepoints ─────────────────────────────────────────────────────────────
 
 asio::awaitable<std::expected<void, pg::error>> transaction::savepoint(std::string_view name) {

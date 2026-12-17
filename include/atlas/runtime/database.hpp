@@ -22,6 +22,12 @@ public:
         return connections_->execute(sql, parameters);
     }
 
+    // As execute(), reusing a statement prepared on the connection that runs it.
+    [[nodiscard]] auto execute_prepared(std::string_view sql, std::span<const char *const> parameters)
+        -> pg_awaitable<pg::result> {
+        return connections_->execute_prepared(sql, parameters);
+    }
+
     [[nodiscard]] auto begin(transaction_options options = {}) -> pg_awaitable<atlas::transaction> {
         return connections_->begin(options);
     }

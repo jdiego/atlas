@@ -2,6 +2,7 @@
 #include "async/detail/connect_poll_state.hpp"
 #include "async/detail/descriptor_observer.hpp"
 #include "async/detail/result_status.hpp"
+#include "async/detail/statement_cache.hpp"
 #include "atlas/pg/error.hpp"
 #include "atlas/pg/result.hpp"
 #include "pg/detail/result_error.hpp"
@@ -67,12 +68,20 @@ using cancel_connection_handle = std::unique_ptr<PGcancelConn, cancel_connection
     }
 }
 
+// The errors that mean a cached statement no longer fits the server's state:
+// its plan would return other column types, or the server does not know it.
+[[nodiscard]] auto is_outdated_statement(const pg::error &error) noexcept -> bool {
+    return error.sqlstate == "0A000" || error.sqlstate == "26000";
+}
+
 } // namespace
 
 // ── Private constructor ────────────────────────────────────────────────────
 
-async_connection::async_connection(PGconn *raw, executor_type ex, std::chrono::milliseconds cleanup_budget)
-    : pg_conn_{raw}, conn_fd_{ex, PQsocket(raw)}, executor_{std::move(ex)}, cleanup_budget_{cleanup_budget} {
+async_connection::async_connection(PGconn *raw, executor_type ex, std::chrono::milliseconds cleanup_budget,
+                                   std::size_t statement_cache_size)
+    : pg_conn_{raw}, conn_fd_{ex, PQsocket(raw)}, executor_{std::move(ex)}, cleanup_budget_{cleanup_budget},
+      statements_{std::make_unique<detail::statement_cache>(statement_cache_size, PQbackendPID(raw))} {
 }
 
 // ── Move operations ────────────────────────────────────────────────────────
@@ -81,7 +90,7 @@ async_connection::async_connection(async_connection &&other) noexcept
     : pg_conn_{std::exchange(other.pg_conn_, nullptr)}, conn_fd_{std::move(other.conn_fd_)},
       executor_{std::move(other.executor_)}, cleanup_budget_{other.cleanup_budget_},
       query_in_progress_{std::exchange(other.query_in_progress_, false)},
-      transport_failed_{std::exchange(other.transport_failed_, false)} {
+      transport_failed_{std::exchange(other.transport_failed_, false)}, statements_{std::move(other.statements_)} {
 }
 
 async_connection &async_connection::operator=(async_connection &&other) noexcept {
@@ -112,6 +121,7 @@ async_connection &async_connection::operator=(async_connection &&other) noexcept
     this->cleanup_budget_ = other.cleanup_budget_;
     this->query_in_progress_ = std::exchange(other.query_in_progress_, false);
     this->transport_failed_ = std::exchange(other.transport_failed_, false);
+    this->statements_ = std::move(other.statements_);
     return *this;
 }
 
@@ -146,6 +156,7 @@ void async_connection::cleanup() noexcept {
     }
     this->query_in_progress_ = false;
     this->transport_failed_ = false;
+    this->statements_.reset();
 }
 
 // ── Static factory ─────────────────────────────────────────────────────────
@@ -153,7 +164,8 @@ void async_connection::cleanup() noexcept {
 // PQconnectPoll driven off the socket until it reports OK or FAILED.
 // On every exit path libpq owns the socket and the descriptor has let go of it.
 pg_awaitable<async_connection> async_connection::connect(executor_type ex, std::string_view connstr,
-                                                         std::chrono::milliseconds cleanup_budget) {
+                                                         std::chrono::milliseconds cleanup_budget,
+                                                         std::size_t statement_cache_size) {
     if (connstr.find('\0') != std::string_view::npos) {
         co_return std::unexpected(
             pg::error{"connection string contains an embedded NUL byte", pg::errc::invalid_argument});
@@ -204,7 +216,7 @@ pg_awaitable<async_connection> async_connection::connect(executor_type ex, std::
         co_return std::unexpected(pg::error{std::move(msg), pg::errc::connection_failure});
     }
 
-    co_return async_connection{connection, ex, cleanup_budget};
+    co_return async_connection{connection, ex, cleanup_budget, statement_cache_size};
 }
 
 // ── Non-blocking query send ────────────────────────────────────────────────
@@ -215,7 +227,23 @@ pg_expected<void> async_connection::send_query(std::string_view sql, std::span<c
     if (sql.find('\0') != std::string_view::npos) {
         return std::unexpected(pg::error{"SQL command contains an embedded NUL byte", pg::errc::invalid_argument});
     }
+    if (auto ready = check_ready(); !ready) {
+        return ready;
+    }
 
+    // string_view carries no NUL-terminator guarantee; passing sql.data()
+    // straight to libpq would read past the end of the view.
+    const std::string sql_str{sql};
+
+    return finish_send(PQsendQueryParams(pg_conn_, sql_str.c_str(), static_cast<int>(params.size()),
+                                         nullptr,       // paramTypes: let server infer
+                                         params.data(), // paramValues: null-terminated strings
+                                         nullptr,       // paramLengths: text mode, not needed
+                                         nullptr,       // paramFormats: text mode (0)
+                                         0));           // resultFormat: text
+}
+
+pg_expected<void> async_connection::check_ready() {
     if (pg_conn_ == nullptr) {
         return std::unexpected(pg::error{"send_query on moved-from connection", pg::errc::invalid_state});
     }
@@ -229,18 +257,10 @@ pg_expected<void> async_connection::send_query(std::string_view sql, std::span<c
     if (query_in_progress_) {
         return std::unexpected(pg::error{"another command is already in progress", pg::errc::invalid_state});
     }
+    return {};
+}
 
-    // string_view carries no NUL-terminator guarantee; passing sql.data()
-    // straight to libpq would read past the end of the view.
-    const std::string sql_str{sql};
-
-    const int rc = PQsendQueryParams(pg_conn_, sql_str.c_str(), static_cast<int>(params.size()),
-                                     nullptr,       // paramTypes: let server infer
-                                     params.data(), // paramValues: null-terminated strings
-                                     nullptr,       // paramLengths: text mode, not needed
-                                     nullptr,       // paramFormats: text mode (0)
-                                     0);            // resultFormat: text
-
+pg_expected<void> async_connection::finish_send(int rc) {
     if (rc == 0) {
         if (PQstatus(pg_conn_) != CONNECTION_OK) {
             transport_failed_ = true;
@@ -349,7 +369,10 @@ pg_awaitable<pg::result> async_connection::execute(std::string_view sql, std::sp
     if (!query) {
         co_return std::unexpected(query.error());
     }
+    co_return co_await collect_result();
+}
 
+pg_awaitable<pg::result> async_connection::collect_result() {
     std::optional<pg::result> last;
     std::optional<pg::error> failure;
 
@@ -378,6 +401,92 @@ pg_awaitable<pg::result> async_connection::execute(std::string_view sql, std::sp
         co_return std::unexpected(pg::error{"no result returned", pg::errc::unknown});
     }
     co_return std::move(*last);
+}
+
+// ── Prepared statements ────────────────────────────────────────────────────
+
+pg_awaitable<pg::result> async_connection::execute_prepared(std::string_view sql, std::span<const char *const> params) {
+    // A moved-from or invalidated connection has no cache; execute() reports it.
+    if (!statements_ || !statements_->enabled()) {
+        co_return co_await execute(sql, params);
+    }
+
+    if (const auto *cached = statements_->find(sql); cached != nullptr) {
+        auto result = co_await run_statement(*cached, params);
+        if (result || !is_outdated_statement(result.error())) {
+            co_return result;
+        }
+        statements_->discard(sql);
+        if (!transaction_idle()) {
+            co_return result;
+        }
+        // The failed command was rolled back, so running it again is safe. The
+        // error may also come from the query itself: then it fails again below,
+        // and is returned.
+    }
+
+    auto name = co_await prepare(sql);
+    if (!name) {
+        co_return std::unexpected(std::move(name.error()));
+    }
+    co_return co_await run_statement(std::move(*name), params);
+}
+
+pg_awaitable<std::string> async_connection::prepare(std::string_view sql) {
+    if (sql.find('\0') != std::string_view::npos) {
+        co_return std::unexpected(pg::error{"SQL command contains an embedded NUL byte", pg::errc::invalid_argument});
+    }
+    if (auto closed = co_await close_abandoned_statements(); !closed) {
+        co_return std::unexpected(std::move(closed.error()));
+    }
+    if (auto ready = check_ready(); !ready) {
+        co_return std::unexpected(std::move(ready.error()));
+    }
+
+    const std::string sql_str{sql};
+    auto name = statements_->begin_prepare();
+    // nParams 0: let the server infer every parameter type, as execute() does.
+    if (auto sent = finish_send(PQsendPrepare(pg_conn_, name.c_str(), sql_str.c_str(), 0, nullptr)); !sent) {
+        co_return std::unexpected(std::move(sent.error()));
+    }
+    // Until this succeeds the name stays listed as abandoned. Closing a statement
+    // that the server does not have is not an error.
+    if (auto prepared = co_await collect_result(); !prepared) {
+        co_return std::unexpected(std::move(prepared.error()));
+    }
+    statements_->finish_prepare(sql, name);
+    co_return std::move(name);
+}
+
+pg_awaitable<void> async_connection::close_abandoned_statements() {
+    while (const auto *abandoned = statements_->next_abandoned()) {
+        if (auto ready = check_ready(); !ready) {
+            co_return std::unexpected(std::move(ready.error()));
+        }
+        const std::string name{*abandoned};
+        if (auto sent = finish_send(PQsendClosePrepared(pg_conn_, name.c_str())); !sent) {
+            co_return std::unexpected(std::move(sent.error()));
+        }
+        if (auto closed = co_await collect_result(); !closed) {
+            co_return std::unexpected(std::move(closed.error()));
+        }
+        statements_->forget_abandoned(name);
+    }
+    co_return pg_expected<void>{};
+}
+
+pg_awaitable<pg::result> async_connection::run_statement(std::string name, std::span<const char *const> params) {
+    if (auto ready = check_ready(); !ready) {
+        co_return std::unexpected(std::move(ready.error()));
+    }
+    auto sent = finish_send(PQsendQueryPrepared(pg_conn_, name.c_str(), static_cast<int>(params.size()), params.data(),
+                                                nullptr, // paramLengths: text mode, not needed
+                                                nullptr, // paramFormats: text mode (0)
+                                                0));     // resultFormat: text
+    if (!sent) {
+        co_return std::unexpected(std::move(sent.error()));
+    }
+    co_return co_await collect_result();
 }
 
 // ── Status helpers ─────────────────────────────────────────────────────────

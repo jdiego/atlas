@@ -3,6 +3,7 @@
 #include "atlas/pg/error.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <expected>
 #include <string>
 
@@ -17,6 +18,9 @@ enum class ssl_mode { disable, allow, prefer, require, verify_ca, verify_full };
 // its own deadline.
 inline constexpr std::chrono::milliseconds default_cleanup_budget{5000};
 
+// How many prepared statements each connection keeps for reuse.
+inline constexpr std::size_t default_statement_cache_size = 128;
+
 struct pool_config {
     std::string url;
     std::size_t max_size = 4;
@@ -26,6 +30,9 @@ struct pool_config {
     std::chrono::milliseconds cleanup_budget = default_cleanup_budget;
     std::chrono::milliseconds reconnect_initial_delay{100};
     std::chrono::milliseconds reconnect_max_delay{5000};
+    // Prepared statements kept per connection. Zero turns the cache off, as a
+    // pooler that does not support prepared statements requires.
+    std::size_t statement_cache_size = default_statement_cache_size;
 };
 
 // Validates conninfo syntax plus exact sslmode and numeric port-list values,

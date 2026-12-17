@@ -31,7 +31,7 @@ namespace detail {
 template<typename Executor>
 [[nodiscard]] auto execute_command(Executor &executor, sql_command &command) -> pg_awaitable<pg::result> {
     const auto views = parameter_views(command.parameters);
-    co_return co_await executor.execute(
+    co_return co_await executor.execute_prepared(
         command.sql, std::span<const char *const>{views.data(), views.size()});
 }
 

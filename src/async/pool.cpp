@@ -297,7 +297,7 @@ asio::awaitable<std::expected<async_connection, pg::error>> pool_state::connect_
         }
 
         record_connect_attempt();
-        auto fresh = co_await async_connection::connect(ex, *connstr, cfg.cleanup_budget);
+        auto fresh = co_await async_connection::connect(ex, *connstr, cfg.cleanup_budget, cfg.statement_cache_size);
         if (fresh) {
             co_return std::move(*fresh);
         }
@@ -422,7 +422,7 @@ asio::awaitable<void> pool_state::initialise() {
         }
 
         record_connect_attempt();
-        auto res = co_await async_connection::connect(ex, *connstr, cfg.cleanup_budget);
+        auto res = co_await async_connection::connect(ex, *connstr, cfg.cleanup_budget, cfg.statement_cache_size);
         if (shutting_down) {
             co_return;
         }
@@ -523,6 +523,14 @@ asio::awaitable<std::expected<pg::result, pg::error>> pool_connection::execute(s
     }
 
     co_return co_await conn_->execute(sql, params);
+}
+
+pg_awaitable<pg::result> pool_connection::execute_prepared(std::string_view sql, std::span<const char *const> params) {
+    if (conn_ == nullptr) {
+        co_return std::unexpected(pg::error{"pool_connection is in moved-from state", pg::errc::invalid_state});
+    }
+
+    co_return co_await conn_->execute_prepared(sql, params);
 }
 
 pg_awaitable<void> pool_connection::request_cancel() {
@@ -634,6 +642,15 @@ asio::awaitable<std::expected<pg::result, pg::error>> pool::execute(std::string_
     }
 
     co_return co_await conn_res->execute(sql, params);
+}
+
+pg_awaitable<pg::result> pool::execute_prepared(std::string_view sql, std::span<const char *const> params) {
+    auto conn_res = co_await acquire();
+    if (!conn_res) {
+        co_return std::unexpected(conn_res.error());
+    }
+
+    co_return co_await conn_res->execute_prepared(sql, params);
 }
 
 // Read off the atomic mirrors rather than the vectors, which only the strand may

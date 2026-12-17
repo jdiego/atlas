@@ -51,6 +51,10 @@ public:
     [[nodiscard]] asio::awaitable<std::expected<pg::result, pg::error>> execute(std::string_view sql,
                                                                                 std::span<const char *const> params);
 
+    // As execute(), reusing a statement prepared on this connection. See
+    // async_connection::execute_prepared.
+    [[nodiscard]] pg_awaitable<pg::result> execute_prepared(std::string_view sql, std::span<const char *const> params);
+
     // Asks the server to abort the query currently in flight. Cancelling the
     // awaitable alone leaves the query running server-side.
     [[nodiscard]] pg_awaitable<void> request_cancel();
@@ -94,6 +98,9 @@ public:
     // Convenience: acquire + execute + release.
     [[nodiscard]] asio::awaitable<std::expected<pg::result, pg::error>> execute(std::string_view sql,
                                                                                 std::span<const char *const> params);
+
+    // Convenience: acquire + execute_prepared + release.
+    [[nodiscard]] pg_awaitable<pg::result> execute_prepared(std::string_view sql, std::span<const char *const> params);
 
     [[nodiscard]] std::size_t size() const noexcept;      // currently usable connections
     [[nodiscard]] std::size_t available() const noexcept; // free connections

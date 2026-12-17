@@ -47,6 +47,10 @@ public:
     [[nodiscard]] asio::awaitable<std::expected<pg::result, pg::error>> execute(std::string_view sql,
                                                                                 std::span<const char *const> params);
 
+    // As execute(), reusing a statement prepared on this connection. See
+    // async_connection::execute_prepared.
+    [[nodiscard]] pg_awaitable<pg::result> execute_prepared(std::string_view sql, std::span<const char *const> params);
+
     // Sends SAVEPOINT <name>.
     [[nodiscard]] asio::awaitable<std::expected<void, pg::error>> savepoint(std::string_view name);
 
