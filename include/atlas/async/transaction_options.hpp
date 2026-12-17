@@ -2,7 +2,6 @@
 
 #include "atlas/pg/error.hpp"
 
-#include <cstdint>
 #include <expected>
 #include <optional>
 #include <string>
@@ -10,10 +9,11 @@
 namespace atlas {
 
 // PostgreSQL also accepts READ UNCOMMITTED but runs it as READ COMMITTED, so it
-// has no enumerator here.
-enum class isolation_level : std::uint8_t { read_committed, repeatable_read, serializable };
+// has no enumerator here. Both enums are int-sized, so that an out-of-range
+// integer cast to one is refused rather than wrapped to a valid value.
+enum class isolation_level { read_committed, repeatable_read, serializable };
 
-enum class access_mode : std::uint8_t { read_write, read_only };
+enum class access_mode { read_write, read_only };
 
 // Settings for one transaction. An option left unset keeps the server's default.
 struct transaction_options {

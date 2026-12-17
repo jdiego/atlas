@@ -139,6 +139,35 @@ ut::suite<"async/transaction/integration"> transaction_suite = [] {
         expect(ran);
     };
 
+    // PostgreSQL ends the transaction when COMMIT fails. A second COMMIT would
+    // then succeed as a no-op, and a statement would run on its own.
+    "a transaction is finished after its commit fails"_test = [&url] {
+        asio::io_context ctx;
+        atlas::pool db{ctx.get_executor(), config_for(*url, 1)};
+
+        const bool ran = run_on(ctx, [&]() -> asio::awaitable<bool> {
+            expect((co_await db.execute("DROP TABLE IF EXISTS atlas_tx_failed_commit", no_params)).has_value());
+            expect((co_await db.execute(
+                        "CREATE TABLE atlas_tx_failed_commit (id int UNIQUE DEFERRABLE INITIALLY DEFERRED)", no_params))
+                       .has_value());
+            auto tx = co_await db.begin();
+            expect(tx.has_value() >> fatal);
+            expect((co_await tx->execute("INSERT INTO atlas_tx_failed_commit VALUES (1), (1)", no_params)).has_value());
+
+            auto committed = co_await tx->commit();
+            expect(!committed.has_value() >> fatal);
+            expect(committed.error().code == errc::unique_violation);
+
+            expect(is_invalid_state(co_await tx->commit()));
+            expect(is_invalid_state(co_await tx->execute("INSERT INTO atlas_tx_failed_commit VALUES (2)", no_params)));
+            expect(is_invalid_state(co_await tx->rollback()));
+            expect(co_await count_rows(db, "atlas_tx_failed_commit") == 0L);
+            co_return true;
+        }());
+
+        expect(ran);
+    };
+
     "an explicit rollback discards its writes"_test = [&url] {
         asio::io_context ctx;
         atlas::pool db{ctx.get_executor(), config_for(*url, 2)};

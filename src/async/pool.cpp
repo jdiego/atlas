@@ -553,6 +553,10 @@ bool pool_connection::transaction_aborted() const noexcept {
     return conn_ != nullptr && conn_->transaction_aborted();
 }
 
+bool pool_connection::transaction_idle() const noexcept {
+    return conn_ != nullptr && conn_->transaction_idle();
+}
+
 // ── pool ──────────────────────────────────────────────────────────────────
 
 pool::pool(executor_type ex, pool_config cfg)

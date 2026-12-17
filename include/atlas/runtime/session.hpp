@@ -321,7 +321,7 @@ public:
 
     [[nodiscard]] auto commit() -> pg_awaitable<void> {
         auto result = co_await transaction_.commit();
-        if (result) {
+        if (!transaction_.is_active()) {
             finish_session_scope();
         }
         co_return result;

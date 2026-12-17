@@ -261,9 +261,9 @@ auto tx = co_await db.transaction({
 
 An option left unset keeps the server's default. The settings are sent with `BEGIN` and apply to that transaction only. `database::begin()` and `pool::begin()` accept them too.
 
-A write in a read-only transaction returns `pg::errc::read_only_transaction`.
+A write in a read-only transaction returns `pg::errc::read_only_transaction`. As after any failed statement, the transaction then accepts nothing until it is rolled back.
 
-Under `repeatable_read` and `serializable`, PostgreSQL can refuse a statement, or the commit itself, with `pg::errc::serialization_failure`. Nothing was saved, so run the whole transaction again, reads included. Roll back or destroy the failed handle first: until then the session does not accept a new transaction. `pg::error::is_retryable()` is true for this error.
+Under `repeatable_read` and `serializable`, PostgreSQL can refuse a statement, or the commit itself, with `pg::errc::serialization_failure`. Nothing was saved, so run the whole transaction again, reads included. If a statement failed, roll back or destroy the handle first; a failed commit has already ended the transaction, and its handle returns `pg::errc::invalid_state` from then on. `pg::error::is_retryable()` is true for this error.
 
 ## Errors
 

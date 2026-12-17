@@ -74,6 +74,8 @@ public:
     [[nodiscard]] bool is_alive() const noexcept;
     [[nodiscard]] bool is_nonblocking() const noexcept;
     [[nodiscard]] bool transaction_aborted() const noexcept;
+    // True once the server reports that no transaction is open.
+    [[nodiscard]] bool transaction_idle() const noexcept;
     [[nodiscard]] int socket_fd() const noexcept;
     [[nodiscard]] int backend_pid() const noexcept;
 

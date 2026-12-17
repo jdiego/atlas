@@ -99,10 +99,14 @@ transaction::~transaction() {
 }
 
 auto transaction::active_connection() -> std::expected<pool_connection *, pg::error> {
-    if (state_ != state::active || !conn_) {
+    if (!is_active()) {
         return std::unexpected(make_finished_transaction_error());
     }
     return &*conn_;
+}
+
+bool transaction::is_active() const noexcept {
+    return state_ == state::active && conn_.has_value();
 }
 
 void transaction::finish() noexcept {
@@ -120,6 +124,11 @@ asio::awaitable<std::expected<void, pg::error>> transaction::commit() {
 
     auto result = co_await (*conn)->execute("COMMIT", std::span<const char *const>{});
     if (!result) {
+        // Left active, this handle would report a repeated COMMIT as a success
+        // and run later statements outside any transaction.
+        if ((*conn)->transaction_idle()) {
+            finish();
+        }
         co_return std::unexpected(result.error());
     }
 

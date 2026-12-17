@@ -403,6 +403,10 @@ bool async_connection::transaction_aborted() const noexcept {
     return pg_conn_ != nullptr && PQtransactionStatus(pg_conn_) == PQTRANS_INERROR;
 }
 
+bool async_connection::transaction_idle() const noexcept {
+    return pg_conn_ != nullptr && PQtransactionStatus(pg_conn_) == PQTRANS_IDLE;
+}
+
 int async_connection::socket_fd() const noexcept {
     /*
      * Returns the raw OS file descriptor of the server connection socket.

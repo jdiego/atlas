@@ -136,6 +136,10 @@ ut::suite<"runtime/transaction_options"> transaction_options_suite = [] {
         const auto access = begin_statement({.access = static_cast<access_mode>(42)});
         expect(!access.has_value() >> fatal);
         expect(access.error().code == atlas::pg::errc::invalid_argument);
+
+        // 256 would wrap to the weakest level if the enums were one byte wide.
+        expect(!begin_statement({.isolation = static_cast<isolation_level>(256)}).has_value());
+        expect(!begin_statement({.access = static_cast<access_mode>(256)}).has_value());
     };
 };
 
@@ -242,22 +246,28 @@ ut::suite<"runtime/transaction_options/integration"> transaction_options_integra
             atlas::database database{pool};
             atlas::session first_session{database};
             atlas::session second_session{database};
-            {
-                auto first = co_await first_session.transaction(serializable);
-                auto second = co_await second_session.transaction(serializable);
-                expect((first.has_value() && second.has_value()) >> fatal);
-                expect((co_await first->select<Account>().all()).has_value());
-                expect((co_await second->select<Account>().all()).has_value());
-                expect((co_await first->update(Account{1, 0})).has_value());
-                expect((co_await second->update(Account{2, 0})).has_value());
-                expect((co_await first->commit()).has_value());
+            auto first = co_await first_session.transaction(serializable);
+            auto second = co_await second_session.transaction(serializable);
+            expect((first.has_value() && second.has_value()) >> fatal);
+            expect((co_await first->select<Account>().all()).has_value());
+            expect((co_await second->select<Account>().all()).has_value());
+            expect((co_await first->update(Account{1, 0})).has_value());
+            expect((co_await second->update(Account{2, 0})).has_value());
+            expect((co_await first->commit()).has_value());
 
-                auto conflict = co_await second->commit();
+            auto conflict = co_await second->commit();
 
-                expect(!conflict.has_value() >> fatal);
-                expect(conflict.error().code == atlas::pg::errc::serialization_failure);
-                expect(conflict.error().is_retryable());
-            }
+            expect(!conflict.has_value() >> fatal);
+            expect(conflict.error().code == atlas::pg::errc::serialization_failure);
+            expect(conflict.error().is_retryable());
+
+            // The failed handle is finished, so nothing on it can look saved.
+            auto repeated = co_await second->commit();
+            expect(!repeated.has_value() >> fatal);
+            expect(repeated.error().code == atlas::pg::errc::invalid_state);
+            auto late = co_await second->update(Account{2, 0});
+            expect(!late.has_value() >> fatal);
+            expect(late.error().code == atlas::pg::errc::invalid_state);
 
             auto retry = co_await second_session.transaction(serializable);
             expect(retry.has_value() >> fatal);
@@ -266,6 +276,22 @@ ut::suite<"runtime/transaction_options/integration"> transaction_options_integra
             expect(kept->balance == 100_ll);
             expect((co_await retry->update(Account{2, 0})).has_value());
             expect((co_await retry->commit()).has_value());
+        }));
+    };
+
+    "a session is free once a commit reports a rollback"_test = [&connection] {
+        expect(run_seeded(*connection, 1, [](atlas::pool &pool) -> asio::awaitable<void> {
+            atlas::database database{pool};
+            atlas::session session{database};
+            auto transaction = co_await session.transaction({.access = access_mode::read_only});
+            expect(transaction.has_value() >> fatal);
+            expect(!(co_await transaction->update(Account{1, 0})).has_value());
+
+            auto committed = co_await transaction->commit();
+
+            expect(!committed.has_value() >> fatal);
+            expect(committed.error().code == atlas::pg::errc::transaction_aborted);
+            expect((co_await session.get<Account>(1)).has_value());
         }));
     };
 };
