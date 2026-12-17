@@ -18,7 +18,9 @@ enum class ssl_mode { disable, allow, prefer, require, verify_ca, verify_full };
 // its own deadline.
 inline constexpr std::chrono::milliseconds default_cleanup_budget{5000};
 
-// How many prepared statements each connection keeps for reuse.
+// How many prepared statements each connection keeps for reuse. Enough for the
+// distinct statements of most applications; the server spends about 12 KiB on
+// each, so a full cache takes some 1.5 MiB per connection. See benchmark/.
 inline constexpr std::size_t default_statement_cache_size = 128;
 
 struct pool_config {
