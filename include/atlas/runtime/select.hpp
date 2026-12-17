@@ -98,6 +98,17 @@ public:
         return rebind(std::move(query_).order_by(column, ascending));
     }
 
+    template<typename T>
+    [[nodiscard]] auto order_by(column_ref<Entity, T> column, bool ascending = true) && {
+        return rebind(std::move(query_).order_by(column, ascending));
+    }
+
+    // col(...).asc() or col(...).desc()
+    template<typename T>
+    [[nodiscard]] auto order_by(detail::order_by_clause<Entity, T> clause) && {
+        return rebind(std::move(query_).order_by(clause));
+    }
+
     [[nodiscard]] auto limit(std::size_t count) && -> entity_select {
         return rebind(std::move(query_).limit(count));
     }

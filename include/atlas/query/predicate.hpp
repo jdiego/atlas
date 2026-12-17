@@ -12,6 +12,7 @@
 
 #include "atlas/query/comparison.hpp"
 #include "atlas/query/expr.hpp"
+#include <initializer_list>
 #include <ranges>
 #include <string>
 #include <type_traits>
@@ -470,6 +471,94 @@ constexpr auto not_(P &&predicate) -> not_expr<std::remove_cvref_t<P>> {
      *
      */
     return {std::forward<P>(predicate)};
+}
+
+// ---------------------------------------------------------------------------
+// Operators
+// ---------------------------------------------------------------------------
+// col(&User::age) >= 18 && !col(&User::email).is_null()
+//
+// The column is always on the left. These are overloads, so && and || do not
+// short-circuit: both sides become part of the SQL.
+
+template <typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto operator==(column_ref<E, T, Tag> col, V &&val) {
+    return eq(col, std::forward<V>(val));
+}
+
+template <typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto operator!=(column_ref<E, T, Tag> col, V &&val) {
+    return ne(col, std::forward<V>(val));
+}
+
+template <typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto operator<(column_ref<E, T, Tag> col, V &&val) {
+    return lt(col, std::forward<V>(val));
+}
+
+template <typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto operator<=(column_ref<E, T, Tag> col, V &&val) {
+    return lte(col, std::forward<V>(val));
+}
+
+template <typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto operator>(column_ref<E, T, Tag> col, V &&val) {
+    return gt(col, std::forward<V>(val));
+}
+
+template <typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto operator>=(column_ref<E, T, Tag> col, V &&val) {
+    return gte(col, std::forward<V>(val));
+}
+
+template <typename L, typename R>
+    requires is_predicate<L> && is_predicate<R>
+[[nodiscard]] constexpr auto operator&&(L &&lhs, R &&rhs) {
+    return and_(std::forward<L>(lhs), std::forward<R>(rhs));
+}
+
+template <typename L, typename R>
+    requires is_predicate<L> && is_predicate<R>
+[[nodiscard]] constexpr auto operator||(L &&lhs, R &&rhs) {
+    return or_(std::forward<L>(lhs), std::forward<R>(rhs));
+}
+
+template <typename P>
+    requires is_predicate<P>
+[[nodiscard]] constexpr auto operator!(P &&predicate) {
+    return not_(std::forward<P>(predicate));
+}
+
+// ---------------------------------------------------------------------------
+// Members of column_ref
+// ---------------------------------------------------------------------------
+
+template <typename Entity, typename T, typename Tag>
+constexpr auto column_ref<Entity, T, Tag>::is_null() const {
+    return atlas::is_null(*this);
+}
+
+template <typename Entity, typename T, typename Tag>
+constexpr auto column_ref<Entity, T, Tag>::is_not_null() const {
+    return atlas::is_not_null(*this);
+}
+
+template <typename Entity, typename T, typename Tag>
+template <typename V>
+constexpr auto column_ref<Entity, T, Tag>::like(V &&pattern) const {
+    return atlas::like(*this, std::forward<V>(pattern));
+}
+
+template <typename Entity, typename T, typename Tag>
+template <typename Container>
+constexpr auto column_ref<Entity, T, Tag>::in(Container &&values) const {
+    return atlas::in(*this, std::forward<Container>(values));
+}
+
+template <typename Entity, typename T, typename Tag>
+template <typename V>
+constexpr auto column_ref<Entity, T, Tag>::in(std::initializer_list<V> values) const {
+    return atlas::in(*this, values);
 }
 
 namespace detail {

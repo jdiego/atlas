@@ -21,6 +21,8 @@
 #define unrelated_value 9
 #define like_on_integer 10
 #define optional_values_in_list 11
+#define column_on_the_right 12
+#define operator_with_floating_value 13
 
 namespace fixture {
 
@@ -74,6 +76,10 @@ constexpr auto atlas_mapping(Post *) {
     return atlas::select_all<User>()
         .where(atlas::in(&User::email, std::vector<std::optional<std::string>>{"x"}))
         .to_command(schema);
+#elif ATLAS_CASE == column_on_the_right
+    return atlas::select_all<User>().where(42 == atlas::col(&User::age)).to_command(schema);
+#elif ATLAS_CASE == operator_with_floating_value
+    return atlas::select_all<User>().where(atlas::col(&User::age) == 3.7).to_command(schema);
 #endif
 }
 

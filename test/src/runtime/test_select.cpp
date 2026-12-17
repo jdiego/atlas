@@ -157,6 +157,13 @@ ut::suite<"runtime/select"> runtime_select_suite = [] {
         (void)owner.select().limit(1).one();
         expect(owner.sql.ends_with(" LIMIT 1")) << owner.sql;
     };
+
+    "order_by accepts a column with its direction"_test = [] {
+        select_fixture::recording_owner owner;
+
+        (void)owner.select().order_by(atlas::col(&Person::name).desc()).order_by(atlas::col(&Person::id)).all();
+        expect(owner.sql.ends_with(R"(ORDER BY a."name" DESC, a."id" ASC)")) << owner.sql;
+    };
 };
 
 ut::suite<"runtime/select/integration"> runtime_select_integration_suite = [] {

@@ -15,5 +15,7 @@ expect_rejected(columns_of_different_types "columns of different types cannot be
 expect_rejected(unrelated_value "the value does not convert to the column's type")
 expect_rejected(like_on_integer "like() requires a text column")
 expect_rejected(optional_values_in_list "comparable_with")
+expect_rejected(column_on_the_right "operand")
+expect_rejected(operator_with_floating_value "an integer column cannot be compared with a floating-point value")
 
 report_cases()

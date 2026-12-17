@@ -18,6 +18,7 @@
 //   template parameters, making the "operand" concept structural rather than
 //   concrete.
 
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -26,6 +27,24 @@
 #include "atlas/query/source.hpp"
 
 namespace atlas {
+
+// ---------------------------------------------------------------------------
+// Internal: order_by_clause
+// ---------------------------------------------------------------------------
+
+namespace detail {
+
+template <typename Entity, typename T, typename Tag = void>
+struct order_by_clause {
+    using entity_type = Entity;
+    using value_type = T;
+    using tag_type = Tag;
+
+    T Entity::*col;
+    bool ascending = true;
+};
+
+} // namespace detail
 
 // ---------------------------------------------------------------------------
 // column_ref<Entity, T>
@@ -39,6 +58,9 @@ namespace atlas {
 //   - Preferred semantic helper: col(&Entity::member)
 //   - Also supported directly via CTAD:
 //       column_ref c{&Entity::member};
+//
+// The members below, and the comparison operators, build predicates. They are
+// defined in predicate.hpp, next to the functions they stand for.
 template <typename Entity, typename T, typename Tag = void>
 struct column_ref {
     using entity_type = Entity;
@@ -47,6 +69,26 @@ struct column_ref {
     using source_type = detail::source_from_parts_t<Entity, Tag>;
 
     T Entity::*ptr;
+
+    [[nodiscard]] constexpr auto is_null() const;
+    [[nodiscard]] constexpr auto is_not_null() const;
+
+    // Requires a text column.
+    template <typename V>
+    [[nodiscard]] constexpr auto like(V &&pattern) const;
+
+    template <typename Container>
+    [[nodiscard]] constexpr auto in(Container &&values) const;
+    template <typename V>
+    [[nodiscard]] constexpr auto in(std::initializer_list<V> values) const;
+
+    // The directions order_by() accepts.
+    [[nodiscard]] constexpr auto asc() const -> detail::order_by_clause<Entity, T, Tag> {
+        return {ptr, true};
+    }
+    [[nodiscard]] constexpr auto desc() const -> detail::order_by_clause<Entity, T, Tag> {
+        return {ptr, false};
+    }
 };
 
 // CTAD guide for direct construction from a raw member pointer.

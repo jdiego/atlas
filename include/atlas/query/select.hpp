@@ -37,21 +37,7 @@
 
 namespace atlas {
 
-// ---------------------------------------------------------------------------
-// Internal: order_by_clause
-// ---------------------------------------------------------------------------
-
 namespace detail {
-
-template <typename Entity, typename T, typename Tag = void>
-struct order_by_clause {
-    using entity_type = Entity;
-    using value_type = T;
-    using tag_type = Tag;
-
-    T Entity::*col;
-    bool ascending = true;
-};
 
 template <typename Tag, typename Entity, typename T>
 constexpr auto tagged_column_ref(T Entity::*ptr) -> atlas::column_ref<Entity, T, Tag> {
@@ -230,6 +216,12 @@ struct select_query_impl {
         auto new_order = std::tuple_cat(std::move(order_cols),
                                         std::make_tuple(detail::order_by_clause<Entity, T, Tag>{col.ptr, ascending}));
         return {std::move(selected), std::move(where_pred), std::move(new_order), std::move(joins), limit_n, offset_n};
+    }
+
+    // As above, for col(...).asc() and col(...).desc().
+    template <typename Entity, typename T, typename Tag>
+    auto order_by(detail::order_by_clause<Entity, T, Tag> clause) && -> with_order_by_t<Entity, T, Tag> {
+        return std::move(*this).order_by(column_ref<Entity, T, Tag>{clause.col}, clause.ascending);
     }
 
     // -----------------------------------------------------------------------
