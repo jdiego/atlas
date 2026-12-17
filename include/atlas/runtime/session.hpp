@@ -29,10 +29,14 @@ namespace detail {
 }
 
 template<typename Executor>
-[[nodiscard]] auto execute_command(Executor &executor, sql_command &command) -> pg_awaitable<pg::result> {
+[[nodiscard]] auto execute_command(Executor &executor, sql_command &command,
+                                   statement_reuse reuse = statement_reuse::cached) -> pg_awaitable<pg::result> {
     const auto views = parameter_views(command.parameters);
-    co_return co_await executor.execute(
-        command.sql, std::span<const char *const>{views.data(), views.size()});
+    const std::span<const char *const> parameters{views.data(), views.size()};
+    if (reuse == statement_reuse::never) {
+        co_return co_await executor.execute(command.sql, parameters);
+    }
+    co_return co_await executor.execute_prepared(command.sql, parameters);
 }
 
 [[nodiscard]] inline auto row_count_error(std::string operation, std::size_t rows) -> pg::error {
@@ -225,7 +229,8 @@ public:
         return entity_remove<Entity, session, remove_query<Entity>>{*this, atlas::remove<Entity>()};
     }
 
-    [[nodiscard]] auto transaction() -> pg_awaitable<session_transaction>;
+    // Starts a transaction and pins the session to it. See transaction_options.
+    [[nodiscard]] auto transaction(transaction_options options = {}) -> pg_awaitable<session_transaction>;
 
 private:
     friend class session_transaction;
@@ -237,14 +242,16 @@ private:
     friend class entity_remove;
 
     // Runs a rendered query, or reports why it could not be rendered.
-    [[nodiscard]] auto run(std::expected<sql_command, pg::error> command) -> pg_awaitable<pg::result> {
+    [[nodiscard]] auto run(std::expected<sql_command, pg::error> command,
+                           detail::statement_reuse reuse = detail::statement_reuse::cached)
+        -> pg_awaitable<pg::result> {
         if (active_transaction_) {
             co_return std::unexpected(transaction_active_error());
         }
         if (!command) {
             co_return std::unexpected(command.error());
         }
-        co_return co_await detail::execute_command(*database_, *command);
+        co_return co_await detail::execute_command(*database_, *command, reuse);
     }
 
     [[nodiscard]] static auto transaction_active_error() -> pg::error {
@@ -320,7 +327,7 @@ public:
 
     [[nodiscard]] auto commit() -> pg_awaitable<void> {
         auto result = co_await transaction_.commit();
-        if (result) {
+        if (!transaction_.is_active()) {
             finish_session_scope();
         }
         co_return result;
@@ -353,11 +360,13 @@ private:
     template<mapped_entity, typename, typename, statement_scope>
     friend class entity_remove;
 
-    [[nodiscard]] auto run(std::expected<sql_command, pg::error> command) -> pg_awaitable<pg::result> {
+    [[nodiscard]] auto run(std::expected<sql_command, pg::error> command,
+                           detail::statement_reuse reuse = detail::statement_reuse::cached)
+        -> pg_awaitable<pg::result> {
         if (!command) {
             co_return std::unexpected(command.error());
         }
-        co_return co_await detail::execute_command(transaction_, *command);
+        co_return co_await detail::execute_command(transaction_, *command, reuse);
     }
 
     session_transaction(session &owner, atlas::transaction transaction) noexcept
@@ -375,7 +384,7 @@ private:
     atlas::transaction transaction_;
 };
 
-inline auto session::transaction() -> pg_awaitable<session_transaction> {
+inline auto session::transaction(transaction_options options) -> pg_awaitable<session_transaction> {
     if (active_transaction_) {
         co_return std::unexpected(transaction_active_error());
     }
@@ -404,7 +413,7 @@ inline auto session::transaction() -> pg_awaitable<session_transaction> {
     };
     session_claim claim{active_transaction_};
 
-    auto transaction = co_await database_->begin();
+    auto transaction = co_await database_->begin(options);
     if (!transaction) {
         co_return std::unexpected(transaction.error());
     }

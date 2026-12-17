@@ -471,16 +471,15 @@ private:
                 order_cols);
         }
 
-        // LIMIT and OFFSET shape the statement and therefore render inline
-        // instead of consuming placeholder slots in ctx.
+        // Parameters, so that every page of a query is the same statement.
         if (limit_n.has_value()) {
             sql += " LIMIT ";
-            sql += std::to_string(*limit_n);
+            sql += detail::bind_row_count(*limit_n, ctx);
         }
 
         if (offset_n.has_value()) {
             sql += " OFFSET ";
-            sql += std::to_string(*offset_n);
+            sql += detail::bind_row_count(*offset_n, ctx);
         }
 
         return sql;

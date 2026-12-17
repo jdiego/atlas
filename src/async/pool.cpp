@@ -297,7 +297,7 @@ asio::awaitable<std::expected<async_connection, pg::error>> pool_state::connect_
         }
 
         record_connect_attempt();
-        auto fresh = co_await async_connection::connect(ex, *connstr, cfg.cleanup_budget);
+        auto fresh = co_await async_connection::connect(ex, *connstr, cfg.cleanup_budget, cfg.statement_cache_size);
         if (fresh) {
             co_return std::move(*fresh);
         }
@@ -422,7 +422,7 @@ asio::awaitable<void> pool_state::initialise() {
         }
 
         record_connect_attempt();
-        auto res = co_await async_connection::connect(ex, *connstr, cfg.cleanup_budget);
+        auto res = co_await async_connection::connect(ex, *connstr, cfg.cleanup_budget, cfg.statement_cache_size);
         if (shutting_down) {
             co_return;
         }
@@ -525,6 +525,14 @@ asio::awaitable<std::expected<pg::result, pg::error>> pool_connection::execute(s
     co_return co_await conn_->execute(sql, params);
 }
 
+pg_awaitable<pg::result> pool_connection::execute_prepared(std::string_view sql, std::span<const char *const> params) {
+    if (conn_ == nullptr) {
+        co_return std::unexpected(pg::error{"pool_connection is in moved-from state", pg::errc::invalid_state});
+    }
+
+    co_return co_await conn_->execute_prepared(sql, params);
+}
+
 pg_awaitable<void> pool_connection::request_cancel() {
     if (conn_ == nullptr) {
         co_return std::unexpected(pg::error{"pool_connection is in moved-from state", pg::errc::invalid_state});
@@ -551,6 +559,10 @@ bool pool_connection::is_alive() const noexcept {
 
 bool pool_connection::transaction_aborted() const noexcept {
     return conn_ != nullptr && conn_->transaction_aborted();
+}
+
+bool pool_connection::transaction_idle() const noexcept {
+    return conn_ != nullptr && conn_->transaction_idle();
 }
 
 // ── pool ──────────────────────────────────────────────────────────────────
@@ -601,13 +613,19 @@ asio::awaitable<std::expected<pool_connection, pg::error>> pool::acquire() {
     co_return std::move(*lease);
 }
 
-asio::awaitable<std::expected<transaction, pg::error>> pool::begin() {
+asio::awaitable<std::expected<transaction, pg::error>> pool::begin(transaction_options options) {
+    // Rendered first, so an invalid option does not take a connection.
+    auto statement = detail::begin_statement(options);
+    if (!statement) {
+        co_return std::unexpected(statement.error());
+    }
+
     auto conn_res = co_await acquire();
     if (!conn_res) {
         co_return std::unexpected(conn_res.error());
     }
 
-    auto exec_res = co_await conn_res->execute("BEGIN", std::span<const char *const>{});
+    auto exec_res = co_await conn_res->execute(*statement, std::span<const char *const>{});
     if (!exec_res) {
         // The lease destructor returns the connection to the pool.
         co_return std::unexpected(exec_res.error());
@@ -624,6 +642,15 @@ asio::awaitable<std::expected<pg::result, pg::error>> pool::execute(std::string_
     }
 
     co_return co_await conn_res->execute(sql, params);
+}
+
+pg_awaitable<pg::result> pool::execute_prepared(std::string_view sql, std::span<const char *const> params) {
+    auto conn_res = co_await acquire();
+    if (!conn_res) {
+        co_return std::unexpected(conn_res.error());
+    }
+
+    co_return co_await conn_res->execute_prepared(sql, params);
 }
 
 // Read off the atomic mirrors rather than the vectors, which only the strand may

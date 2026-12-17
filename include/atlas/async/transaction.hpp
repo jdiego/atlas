@@ -30,17 +30,26 @@ public:
     // Prevents leaving dangling server-side transactions on scope exit.
     ~transaction();
 
-    // Sends COMMIT and releases the connection lease after PostgreSQL
-    // acknowledges either COMMIT or ROLLBACK.
+    // Sends COMMIT and releases the connection lease once PostgreSQL has ended
+    // the transaction, which it also does when COMMIT fails, as for a
+    // serialization failure or a deferred constraint.
     [[nodiscard]] asio::awaitable<std::expected<void, pg::error>> commit();
 
     // Sends ROLLBACK and propagates errors. Marks the transaction finished only
     // after the server acknowledges it.
     [[nodiscard]] asio::awaitable<std::expected<void, pg::error>> rollback();
 
+    // False once the transaction has ended: every other call then returns
+    // invalid_state.
+    [[nodiscard]] bool is_active() const noexcept;
+
     // Executes a query within this open transaction.
     [[nodiscard]] asio::awaitable<std::expected<pg::result, pg::error>> execute(std::string_view sql,
                                                                                 std::span<const char *const> params);
+
+    // As execute(), reusing a statement prepared on this connection. See
+    // async_connection::execute_prepared.
+    [[nodiscard]] pg_awaitable<pg::result> execute_prepared(std::string_view sql, std::span<const char *const> params);
 
     // Sends SAVEPOINT <name>.
     [[nodiscard]] asio::awaitable<std::expected<void, pg::error>> savepoint(std::string_view name);

@@ -9,9 +9,12 @@
 #include <boost/asio/posix/stream_descriptor.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 // Forward-declare the libpq opaque types to avoid pulling in libpq-fe.h in
@@ -36,6 +39,7 @@ using pg_awaitable = asio::awaitable<pg_expected<T>>;
 namespace detail {
 
 struct pool_state;
+class statement_cache;
 
 } // namespace detail
 
@@ -44,10 +48,12 @@ public:
     // Non-blocking factory. Calls PQconnectStart then polls via
     // sd_.async_wait(wait_write/wait_read) + PQconnectPoll until done.
     // `cleanup_budget` bounds the post-timeout cancel-and-drain sequence; a
-    // pool passes its own pool_config value down here.
+    // pool passes its own pool_config value down here, and likewise
+    // `statement_cache_size`, the bound of execute_prepared()'s cache.
     [[nodiscard]] static pg_awaitable<async_connection>
     connect(executor_type executor, std::string_view connstr,
-            std::chrono::milliseconds cleanup_budget = default_cleanup_budget);
+            std::chrono::milliseconds cleanup_budget = default_cleanup_budget,
+            std::size_t statement_cache_size = default_statement_cache_size);
 
     async_connection(const async_connection &) = delete;
     async_connection &operator=(const async_connection &) = delete;
@@ -71,9 +77,29 @@ public:
     // Returns the last non-null result or an error.
     [[nodiscard]] pg_awaitable<pg::result> execute(std::string_view sql, std::span<const char *const> params);
 
+    // As execute(), for a single command that will run again with the same text:
+    // the server parses it once per connection. With a cache of size zero it is
+    // execute().
+    //
+    // A cached statement can go out of date, because the server fixes the types
+    // of its parameters and results when it prepares it. When the server rejects
+    // one (0A000, 26000 or class 42), it is prepared again and retried once, but
+    // not inside a transaction, which is already aborted by then. So do not send
+    // a CALL that commits: a retry would repeat what it committed. After a data
+    // exception (class 22) the error is returned, and the next call prepares the
+    // statement again.
+    //
+    // The server reports nothing when a parameter only loses precision, as when
+    // its column changed from real to double precision. Return the columns that a
+    // parameter is written to or compared with: the server then rejects the
+    // outdated statement.
+    [[nodiscard]] pg_awaitable<pg::result> execute_prepared(std::string_view sql, std::span<const char *const> params);
+
     [[nodiscard]] bool is_alive() const noexcept;
     [[nodiscard]] bool is_nonblocking() const noexcept;
     [[nodiscard]] bool transaction_aborted() const noexcept;
+    // True once the server reports that no transaction is open.
+    [[nodiscard]] bool transaction_idle() const noexcept;
     [[nodiscard]] int socket_fd() const noexcept;
     [[nodiscard]] int backend_pid() const noexcept;
 
@@ -92,7 +118,8 @@ public:
 private:
     friend struct detail::pool_state;
 
-    explicit async_connection(PGconn *raw, executor_type executor, std::chrono::milliseconds cleanup_budget);
+    explicit async_connection(PGconn *raw, executor_type executor, std::chrono::milliseconds cleanup_budget,
+                              std::size_t statement_cache_size);
 
     [[nodiscard]] bool is_reusable() const noexcept;
 
@@ -102,6 +129,25 @@ private:
     std::chrono::milliseconds cleanup_budget_ = default_cleanup_budget;
     bool query_in_progress_ = false;
     bool transport_failed_ = false;
+    std::unique_ptr<detail::statement_cache> statements_;
+
+    // Whether a new command may be sent now, and why not.
+    [[nodiscard]] pg_expected<void> check_ready();
+
+    // Turns the return code of a PQsend* call into a result.
+    [[nodiscard]] pg_expected<void> finish_send(int rc);
+
+    // Reads the whole result stream of the command just sent. Returns the last
+    // result, or the first error.
+    [[nodiscard]] pg_awaitable<pg::result> collect_result();
+
+    // Prepares `sql` on the server, records it and returns its name.
+    [[nodiscard]] pg_awaitable<std::string> prepare(std::string_view sql);
+
+    // Closes the statements that the cache no longer uses.
+    [[nodiscard]] pg_awaitable<void> close_abandoned_statements();
+
+    [[nodiscard]] pg_awaitable<pg::result> run_statement(std::string name, std::span<const char *const> params);
 
     // Takes ownership of raw and maps its status to expected<result, error>.
     // Handles all ExecStatusType values; always calls PQclear on error paths.

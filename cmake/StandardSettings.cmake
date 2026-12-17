@@ -99,6 +99,11 @@ option(ENABLE_TESTING "Build all tests" OFF)
 option(${PROJECT_NAME_UPPERCASE}_ENABLE_TESTING "Enable unit tests for the ${PROJECT_NAME} (from the `test` subfolder)." ON)
 
 # ---------------------------------------------------------------------------
+# Benchmarks
+# ---------------------------------------------------------------------------
+option(${PROJECT_NAME_UPPERCASE}_ENABLE_BENCHMARKS "Build the benchmarks (from the `benchmark` subfolder)." OFF)
+
+# ---------------------------------------------------------------------------
 # Static analyzers
 # Currently supporting: Clang-Tidy, Cppcheck.
 # ---------------------------------------------------------------------------

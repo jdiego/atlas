@@ -210,6 +210,38 @@ boost::asio::awaitable<atlas::pg_expected<std::uint64_t>> deactivate_unreachable
 auto removed = co_await db.remove<app::User>().all_rows().execute();
 ```
 
+## Prepared statements
+
+Each connection keeps the statements that CRUD and `select<Entity>()` use, so PostgreSQL parses and analyzes each one once. Nothing has to be done to use them. `pool_config::statement_cache_size` sets how many a connection keeps, 128 by default; the least recently used one is closed to make room.
+
+```cpp
+atlas::pool_config config{
+    .url = "host=127.0.0.1 dbname=app user=app",
+    .statement_cache_size = 0, // off
+};
+```
+
+Set it to zero behind a connection pooler that does not support prepared statements.
+
+Statements are matched by their SQL text. Values, including those of `limit()` and `offset()`, are parameters and do not change it, but `in()` produces one statement per list length. A connection that keeps rotating through more statements than it can hold gains nothing: each call then prepares and closes a statement, which adds two round trips. Long lists also take more memory on the server: for queries with hundreds of values, set a smaller cache.
+
+PostgreSQL fixes the types of a statement when it prepares it, so a schema change can make a kept statement out of date:
+
+- PostgreSQL rejects most of them, and Atlas prepares the statement again and retries once. Inside a transaction the error is returned instead, because PostgreSQL has already aborted the transaction; run it again from the start.
+- A value that only fits the new type, such as a large number after `integer` became `bigint`, fails once on each connection, with a data exception such as `22003`. The next call works.
+
+`update<Entity>()` and `remove<Entity>()` without arguments are not kept. They return no columns, so PostgreSQL could not detect that a kept one is out of date, and might round or shift the values it writes.
+
+`execute()` with your own SQL does not use the cache. `execute_prepared()` does, and takes the same arguments. Return the columns that its parameters are written to or compared with, so that PostgreSQL can detect a change of their types.
+
+To measure the effect on your server, build the benchmark:
+
+```bash
+cmake -S . -B build/bench -DCMAKE_BUILD_TYPE=Release -DATLAS_ENABLE_BENCHMARKS=ON
+cmake --build build/bench --target atlas_benchmark
+ATLAS_BENCH_CONNINFO='host=127.0.0.1 dbname=atlas_test user=atlas' ./build/bench/bin/atlas_benchmark
+```
+
 ## Transactions
 
 Starting a transaction checks out and pins one connection. CRUD and queries inside the transaction must use the returned handle.
@@ -242,6 +274,28 @@ boost::asio::awaitable<atlas::pg_expected<void>> rename_user(
 If an active transaction handle is destroyed before `commit()`, Atlas schedules a rollback and returns the connection only after cleanup. Explicit `rollback()` and named savepoint operations are also available.
 
 While a session transaction is active, CRUD and queries through the parent session return `pg::errc::invalid_state`. This prevents operations in one logical transaction from silently using unrelated pooled connections. Nested `session::transaction()` calls are rejected; use `savepoint()`, `rollback_to()`, and `release_savepoint()` on the transaction handle instead.
+
+### Isolation level and access mode
+
+`transaction()` accepts the settings to start with:
+
+```cpp
+auto tx = co_await db.transaction({
+    .isolation = atlas::isolation_level::serializable,
+    .access = atlas::access_mode::read_only,
+});
+```
+
+| Option | Values |
+| --- | --- |
+| `isolation` | `read_committed`, `repeatable_read`, `serializable` |
+| `access` | `read_write`, `read_only` |
+
+An option left unset keeps the server's default. The settings are sent with `BEGIN` and apply to that transaction only. `database::begin()` and `pool::begin()` accept them too.
+
+A write in a read-only transaction returns `pg::errc::read_only_transaction`. As after any failed statement, the transaction then accepts nothing until it is rolled back.
+
+Under `repeatable_read` and `serializable`, PostgreSQL can refuse a statement, or the commit itself, with `pg::errc::serialization_failure`. Nothing was saved, so run the whole transaction again, reads included. If a statement failed, roll back or destroy the handle first; a failed commit has already ended the transaction, and its handle returns `pg::errc::invalid_state` from then on. `pg::error::is_retryable()` is true for this error.
 
 ## Errors
 
@@ -317,7 +371,7 @@ The test user needs permission to create and drop temporary databases because re
 
 ## Current boundaries
 
-Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, composite primary keys, or prepared-statement caching.
+Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, or composite primary keys.
 
 Sessions run selects, updates, and removals over one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` can also build joins, projections, and aggregates, but only as SQL: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
 

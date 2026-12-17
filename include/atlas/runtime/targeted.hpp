@@ -20,6 +20,12 @@ enum class statement_scope : std::uint8_t { unset, filtered, all_rows };
 
 namespace detail {
 
+// Whether a command may use the prepared statement cache. A targeted statement
+// may not: it returns no columns, so after a schema change PostgreSQL could not
+// tell that its parameters still have the old types, and would convert values to
+// them without an error.
+enum class statement_reuse : std::uint8_t { cached, never };
+
 // Takes the pending result by value, so the awaitable owns its SQL and
 // parameters and does not refer to the statement that produced them.
 [[nodiscard]] inline auto read_affected_rows(pg_awaitable<pg::result> pending) -> pg_awaitable<std::uint64_t> {
@@ -64,7 +70,7 @@ public:
     // The number of rows updated. Matching no row is a success.
     [[nodiscard]] auto execute() && -> pg_awaitable<std::uint64_t> {
         static_assert(Scope != statement_scope::unset, "execute() needs .where(...) or .all_rows()");
-        return detail::read_affected_rows(owner_->run(query_.to_command(make_schema<Entity>())));
+        return detail::read_affected_rows(owner_->run(query_.to_command(make_schema<Entity>()), detail::statement_reuse::never));
     }
 
 private:
@@ -105,7 +111,7 @@ public:
     // The number of rows deleted. Matching no row is a success.
     [[nodiscard]] auto execute() && -> pg_awaitable<std::uint64_t> {
         static_assert(Scope != statement_scope::unset, "execute() needs .where(...) or .all_rows()");
-        return detail::read_affected_rows(owner_->run(query_.to_command(make_schema<Entity>())));
+        return detail::read_affected_rows(owner_->run(query_.to_command(make_schema<Entity>()), detail::statement_reuse::never));
     }
 
 private:

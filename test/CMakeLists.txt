@@ -112,6 +112,8 @@ if(NOT TEST_USE_INSTALLED_VERSION)
             -DATLAS_BINARY_DIR=${CMAKE_BINARY_DIR}
             -DATLAS_BUILD_CONFIG=${CMAKE_BUILD_TYPE}
             -DATLAS_CONSUMER_BINARY_DIR=${CMAKE_BINARY_DIR}/package-contract/installed-consumer
+            # It builds the whole suite again, which takes too long with one job.
+            -DATLAS_CONSUMER_BUILD_JOBS=4
             -DATLAS_CTEST_COMMAND=${CMAKE_CTEST_COMMAND}
             -DATLAS_GENERATOR=${CMAKE_GENERATOR}
             "-DATLAS_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"

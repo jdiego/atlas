@@ -323,6 +323,10 @@ if(PROJECT_IS_TOP_LEVEL)
             add_subdirectory(standalone)
         endif()
     endif()
+
+    if(${PROJECT_NAME_UPPERCASE}_ENABLE_BENCHMARKS)
+        add_subdirectory(benchmark)
+    endif()
 endif()
 
 # ############################################################################

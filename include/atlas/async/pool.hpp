@@ -2,6 +2,7 @@
 
 #include "atlas/async/async_connection.hpp"
 #include "atlas/async/pool_config.hpp"
+#include "atlas/async/transaction_options.hpp"
 #include "atlas/pg/error.hpp"
 #include "atlas/pg/result.hpp"
 
@@ -50,6 +51,10 @@ public:
     [[nodiscard]] asio::awaitable<std::expected<pg::result, pg::error>> execute(std::string_view sql,
                                                                                 std::span<const char *const> params);
 
+    // As execute(), reusing a statement prepared on this connection. See
+    // async_connection::execute_prepared.
+    [[nodiscard]] pg_awaitable<pg::result> execute_prepared(std::string_view sql, std::span<const char *const> params);
+
     // Asks the server to abort the query currently in flight. Cancelling the
     // awaitable alone leaves the query running server-side.
     [[nodiscard]] pg_awaitable<void> request_cancel();
@@ -62,6 +67,8 @@ public:
 
     [[nodiscard]] bool is_alive() const noexcept;
     [[nodiscard]] bool transaction_aborted() const noexcept;
+    // True once the server reports that no transaction is open.
+    [[nodiscard]] bool transaction_idle() const noexcept;
 
 private:
     friend class pool;
@@ -84,12 +91,16 @@ public:
     // until one is released. Respects pool_config::timeout.
     [[nodiscard]] asio::awaitable<std::expected<pool_connection, pg::error>> acquire();
 
-    // Acquires a connection, sends BEGIN, and returns a transaction.
-    [[nodiscard]] asio::awaitable<std::expected<transaction, pg::error>> begin();
+    // Acquires a connection, sends BEGIN with the given options, and returns a
+    // transaction.
+    [[nodiscard]] asio::awaitable<std::expected<transaction, pg::error>> begin(transaction_options options = {});
 
     // Convenience: acquire + execute + release.
     [[nodiscard]] asio::awaitable<std::expected<pg::result, pg::error>> execute(std::string_view sql,
                                                                                 std::span<const char *const> params);
+
+    // Convenience: acquire + execute_prepared + release.
+    [[nodiscard]] pg_awaitable<pg::result> execute_prepared(std::string_view sql, std::span<const char *const> params);
 
     [[nodiscard]] std::size_t size() const noexcept;      // currently usable connections
     [[nodiscard]] std::size_t available() const noexcept; // free connections

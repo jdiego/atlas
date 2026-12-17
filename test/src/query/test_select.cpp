@@ -11,7 +11,9 @@
 #include "atlas/schema/storage.hpp"
 #include "atlas/schema/table.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -229,8 +231,8 @@ ut::suite<"query/select"> select_suite = [] {
         std::string sql    = q.to_sql(db);
         auto        params = q.params(db).value();
 
-        expect(sql == R"(SELECT u."id", u."name" FROM "users" u WHERE (u."age" > $1 AND u."email" LIKE $2) ORDER BY u."name" ASC LIMIT 50 OFFSET 10)");
-        expect(params == atlas::sql_parameters{{"18"}, {"%@corp.com"}});
+        expect(sql == R"(SELECT u."id", u."name" FROM "users" u WHERE (u."age" > $1 AND u."email" LIKE $2) ORDER BY u."name" ASC LIMIT $3 OFFSET $4)");
+        expect(params == atlas::sql_parameters{{"18"}, {"%@corp.com"}, {"50"}, {"10"}});
     };
 
     "to_sql() omits WHERE when no predicate is attached"_test = [] {
@@ -238,6 +240,28 @@ ut::suite<"query/select"> select_suite = [] {
         auto q = atlas::select(&User::id).from<User>();
         std::string sql = q.to_sql(db);
         expect(sql.find("WHERE") == std::string::npos);
+    };
+
+    "pages of one query share their SQL"_test = [] {
+        auto db = make_db();
+        const auto first = atlas::select(&User::id).from<User>().limit(20).offset(0).to_command(db).value();
+        const auto second = atlas::select(&User::id).from<User>().limit(20).offset(20).to_command(db).value();
+        expect(first.sql == second.sql);
+        expect(first.parameters == atlas::sql_parameters{{"20"}, {"0"}});
+        expect(second.parameters == atlas::sql_parameters{{"20"}, {"20"}});
+    };
+
+    "a limit or offset that PostgreSQL cannot hold is refused"_test = [] {
+        auto db = make_db();
+        constexpr auto largest = static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max());
+        expect(atlas::select(&User::id).from<User>().limit(largest).offset(largest).to_command(db).has_value());
+
+        const auto limit = atlas::select(&User::id).from<User>().limit(largest + 1).to_command(db);
+        expect(!limit.has_value() >> fatal);
+        expect(limit.error().code == atlas::pg::errc::invalid_argument);
+        const auto offset = atlas::select(&User::id).from<User>().offset(largest + 1).to_command(db);
+        expect(!offset.has_value() >> fatal);
+        expect(offset.error().code == atlas::pg::errc::invalid_argument);
     };
 
     "to_sql() omits LIMIT when not set"_test = [] {
@@ -302,8 +326,8 @@ ut::suite<"query/select"> select_suite = [] {
 
         std::string sql    = q.to_sql(db);
         auto        params = q.params(db).value();
-        expect(sql == R"(SELECT u."id", u."name", u."email", u."age" FROM "users" u WHERE u."age" > $1 ORDER BY u."name" ASC LIMIT 10)");
-        expect(params == atlas::sql_parameters{{"21"}});
+        expect(sql == R"(SELECT u."id", u."name", u."email", u."age" FROM "users" u WHERE u."age" > $1 ORDER BY u."name" ASC LIMIT $2)");
+        expect(params == atlas::sql_parameters{{"21"}, {"10"}});
     };
 
     "select(all<Entity>()) expands inline when used as the only column"_test = [] {
