@@ -10,10 +10,10 @@
 // listed here so that select_query::where() and update_query::where() can
 // enforce a predicate argument at compile time.
 
+#include "atlas/query/comparison.hpp"
 #include "atlas/query/expr.hpp"
-#include "atlas/postgres/codec.hpp"
-#include <concepts>
 #include <ranges>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -184,24 +184,22 @@ template <typename L, typename R>
 struct is_binary_logical_predicate_impl<or_expr<L, R>> : std::true_type {};
 
 // ---------------------------------------------------------------------------
-// Concepts for predicate factory constraints
+// Constraint and storage of in(): each element follows the comparison rules.
 template <typename Container, typename T>
-concept iterable_of =
-    std::ranges::range<Container> &&
-    std::convertible_to<std::ranges::range_value_t<Container>, T> &&
-    postgres_parameter<std::ranges::range_value_t<Container>>;
+concept iterable_of = std::ranges::range<Container> && comparable_with<std::ranges::range_value_t<Container>, T>;
 
-template <typename Container>
-using owned_values_t = std::vector<std::ranges::range_value_t<std::remove_cvref_t<Container>>>;
+template <typename T, typename Container>
+using owned_values_t = std::vector<stored_value_t<T, std::ranges::range_value_t<std::remove_cvref_t<Container>>>>;
 
-template <typename Container>
-[[nodiscard]] constexpr auto own_values(Container &&values) -> owned_values_t<Container> {
-    if constexpr (std::is_same_v<std::remove_cvref_t<Container>, owned_values_t<Container>>) {
+template <typename T, typename Container>
+[[nodiscard]] constexpr auto own_values(Container &&values) -> owned_values_t<T, Container> {
+    using element = std::ranges::range_value_t<std::remove_cvref_t<Container>>;
+    if constexpr (std::is_same_v<std::remove_cvref_t<Container>, owned_values_t<T, Container>>) {
         return std::forward<Container>(values);
     } else {
-        owned_values_t<Container> owned;
+        owned_values_t<T, Container> owned;
         for (auto &&value : values) {
-            owned.push_back(value);
+            owned.push_back(store_value<T>(static_cast<element>(value)));
         }
         return owned;
     }
@@ -229,177 +227,113 @@ template <typename P>
 concept is_binary_logical_predicate = detail::is_binary_logical_predicate_impl<std::remove_cvref_t<P>>::value;
 
 // ---------------------------------------------------------------------------
-// Factory: eq
+// Factories: eq, ne, lt, gt, lte, gte, like
 // ---------------------------------------------------------------------------
+// Each builds the node for "column <op> value", where value is a plain value or
+// another column. comparison.hpp says which values a column accepts; anything
+// else does not compile.
+//
+// The column is a member pointer, or a column_ref when it needs a Tag to tell
+// the two sides of a self-join apart.
 
+namespace detail {
+
+template <template <typename, typename> typename Expr, typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto compare(atlas::column_ref<E, T, Tag> col, V &&val) {
+    using Rhs = decltype(make_operand<T>(std::forward<V>(val)));
+    return Expr<atlas::column_ref<E, T, Tag>, Rhs>{col, make_operand<T>(std::forward<V>(val))};
+}
+
+} // namespace detail
+
+// col = val
 template <typename Entity, typename T, typename V>
-constexpr auto eq(T Entity::*col, V &&val) {
-    /*
-     * Builds an equality predicate node representing "col = val".
-     * The right-hand side is normalised to literal<std::remove_cvref_t<V>>,
-     * so the payload is always stored as an owning value type.
-     *
-     * Preconditions:
-     *   - col refers to a mapped data member.
-     *   - V must be storable in literal<std::remove_cvref_t<V>> and later
-     *     serialisable by the SQL serialisation layer.
-     *
-     * Postconditions:
-     *   - Returned node stores the member pointer in lhs.ptr.
-     *   - Returned node stores val by value in rhs.value.
-     *
-     * Key types involved:
-     *   - column_ref<Entity, T>: the left-hand column reference.
-     *   - literal<V>: the right-hand bound parameter.
-     *
-     * Pitfalls:
-     *   - Forward val, do not copy twice.
-     */
-    if constexpr (detail::is_col_ref_v<std::remove_cvref_t<V>>) {
+[[nodiscard]] constexpr auto eq(T Entity::*col, V &&val) {
+    if constexpr (is_column_ref<V>) {
         using Rhs = std::remove_cvref_t<V>;
         static_assert(!std::is_same_v<typename Rhs::entity_type, Entity> || std::is_void_v<typename Rhs::tag_type>,
                       "Self-join detected: use col<Tag>() on both sides");
     }
-    return eq_expr<column_ref<Entity, T>, detail::rhs_operand_t<V>>{atlas::col(col),
-                                                                    detail::make_rhs(std::forward<V>(val))};
+    return detail::compare<eq_expr>(atlas::col(col), std::forward<V>(val));
 }
-
-// ---------------------------------------------------------------------------
-// Tagged column_ref overloads — enable self-join predicates
-// ---------------------------------------------------------------------------
-// These overloads accept a column_ref<E, T, Tag> directly as the LHS,
-// allowing predicates to carry instance identity for self-join
-// disambiguation. The raw member-pointer overloads above remain the
-// primary API; these kick in when the user writes col<Tag>(&E::member).
 
 template <typename E, typename T, typename Tag, typename V>
-constexpr auto eq(column_ref<E, T, Tag> col, V &&val) {
-    return eq_expr<column_ref<E, T, Tag>, detail::rhs_operand_t<V>>{col, detail::make_rhs(std::forward<V>(val))};
+[[nodiscard]] constexpr auto eq(column_ref<E, T, Tag> col, V &&val) {
+    return detail::compare<eq_expr>(col, std::forward<V>(val));
 }
 
-// ---------------------------------------------------------------------------
-// Factory: ne
-// ---------------------------------------------------------------------------
+// col != val
+template <typename Entity, typename T, typename V>
+[[nodiscard]] constexpr auto ne(T Entity::*col, V &&val) {
+    return detail::compare<ne_expr>(atlas::col(col), std::forward<V>(val));
+}
+
+template <typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto ne(column_ref<E, T, Tag> col, V &&val) {
+    return detail::compare<ne_expr>(col, std::forward<V>(val));
+}
+
+// col < val
+template <typename Entity, typename T, typename V>
+[[nodiscard]] constexpr auto lt(T Entity::*col, V &&val) {
+    return detail::compare<lt_expr>(atlas::col(col), std::forward<V>(val));
+}
+
+template <typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto lt(column_ref<E, T, Tag> col, V &&val) {
+    return detail::compare<lt_expr>(col, std::forward<V>(val));
+}
+
+// col > val
+template <typename Entity, typename T, typename V>
+[[nodiscard]] constexpr auto gt(T Entity::*col, V &&val) {
+    return detail::compare<gt_expr>(atlas::col(col), std::forward<V>(val));
+}
+
+template <typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto gt(column_ref<E, T, Tag> col, V &&val) {
+    return detail::compare<gt_expr>(col, std::forward<V>(val));
+}
+
+// col <= val
+template <typename Entity, typename T, typename V>
+[[nodiscard]] constexpr auto lte(T Entity::*col, V &&val) {
+    return detail::compare<lte_expr>(atlas::col(col), std::forward<V>(val));
+}
+
+template <typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto lte(column_ref<E, T, Tag> col, V &&val) {
+    return detail::compare<lte_expr>(col, std::forward<V>(val));
+}
+
+// col >= val
+template <typename Entity, typename T, typename V>
+[[nodiscard]] constexpr auto gte(T Entity::*col, V &&val) {
+    return detail::compare<gte_expr>(atlas::col(col), std::forward<V>(val));
+}
+
+template <typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto gte(column_ref<E, T, Tag> col, V &&val) {
+    return detail::compare<gte_expr>(col, std::forward<V>(val));
+}
+
+// col LIKE val. The pattern is text, whatever type the column maps to, and is
+// sent as a parameter: do not quote it.
+template <typename E, typename T, typename Tag, typename V>
+[[nodiscard]] constexpr auto like(column_ref<E, T, Tag> col, V &&val) {
+    static_assert(detail::is_text_column<T>(), "like() requires a text column");
+    if constexpr (detail::is_text_column<T>()) {
+        using Operand = std::remove_cvref_t<V>;
+        // Another column keeps the same-type rule; a pattern is always text.
+        using Compared = std::conditional_t<std::is_member_object_pointer_v<Operand> || is_column_ref<Operand>, T, std::string>;
+        using Rhs = decltype(detail::make_operand<Compared>(std::forward<V>(val)));
+        return like_expr<column_ref<E, T, Tag>, Rhs>{col, detail::make_operand<Compared>(std::forward<V>(val))};
+    }
+}
 
 template <typename Entity, typename T, typename V>
-constexpr auto ne(T Entity::*col, V &&val) {
-    /*
-     * What this function does:
-     *   Builds an ne_expr node representing "col != val".
-     *
-     */
-    return ne_expr<column_ref<Entity, T>, detail::rhs_operand_t<V>>{atlas::col(col),
-                                                                    detail::make_rhs(std::forward<V>(val))};
-}
-template <typename E, typename T, typename Tag, typename V>
-constexpr auto ne(column_ref<E, T, Tag> col, V &&val) {
-    return ne_expr<column_ref<E, T, Tag>, detail::rhs_operand_t<V>>{col, detail::make_rhs(std::forward<V>(val))};
-}
-// ---------------------------------------------------------------------------
-// Factory: lt
-// ---------------------------------------------------------------------------
-
-template <typename Entity, typename T, typename V>
-constexpr auto lt(T Entity::*col, V &&val) {
-    /*
-     * What this function does:
-     *   Builds an lt_expr node representing "col < val".
-     *
-     */
-    return lt_expr<column_ref<Entity, T>, detail::rhs_operand_t<V>>{atlas::col(col),
-                                                                    detail::make_rhs(std::forward<V>(val))};
-}
-
-template <typename E, typename T, typename Tag, typename V>
-constexpr auto lt(column_ref<E, T, Tag> col, V &&val) {
-    return lt_expr<column_ref<E, T, Tag>, detail::rhs_operand_t<V>>{col, detail::make_rhs(std::forward<V>(val))};
-}
-
-// ---------------------------------------------------------------------------
-// Factory: gt
-// ---------------------------------------------------------------------------
-
-template <typename Entity, typename T, typename V>
-constexpr auto gt(T Entity::*col, V &&val) {
-    /*
-     * What this function does:
-     *   Builds a gt_expr node representing "col > val".
-     *
-     */
-
-    return gt_expr<column_ref<Entity, T>, detail::rhs_operand_t<V>>{atlas::col(col),
-                                                                    detail::make_rhs(std::forward<V>(val))};
-}
-
-template <typename E, typename T, typename Tag, typename V>
-constexpr auto gt(column_ref<E, T, Tag> col, V &&val) {
-    return gt_expr<column_ref<E, T, Tag>, detail::rhs_operand_t<V>>{col, detail::make_rhs(std::forward<V>(val))};
-}
-
-// ---------------------------------------------------------------------------
-// Factory: lte
-// ---------------------------------------------------------------------------
-
-template <typename Entity, typename T, typename V>
-constexpr auto lte(T Entity::*col, V &&val) {
-    /*
-     * What this function does:
-     *   Builds an lte_expr node representing "col <= val".
-     *
-     */
-
-    return lte_expr<column_ref<Entity, T>, detail::rhs_operand_t<V>>{atlas::col(col),
-                                                                     detail::make_rhs(std::forward<V>(val))};
-}
-
-template <typename E, typename T, typename Tag, typename V>
-constexpr auto lte(column_ref<E, T, Tag> col, V &&val) {
-    return lte_expr<column_ref<E, T, Tag>, detail::rhs_operand_t<V>>{col, detail::make_rhs(std::forward<V>(val))};
-}
-
-// ---------------------------------------------------------------------------
-// Factory: gte
-// ---------------------------------------------------------------------------
-
-template <typename Entity, typename T, typename V>
-constexpr auto gte(T Entity::*col, V &&val) {
-    /*
-     * What this function does:
-     *   Builds a gte_expr node representing "col >= val".
-     *
-     */
-
-    return gte_expr<column_ref<Entity, T>, detail::rhs_operand_t<V>>{atlas::col(col),
-                                                                     detail::make_rhs(std::forward<V>(val))};
-}
-
-template <typename E, typename T, typename Tag, typename V>
-constexpr auto gte(column_ref<E, T, Tag> col, V &&val) {
-    return gte_expr<column_ref<E, T, Tag>, detail::rhs_operand_t<V>>{col, detail::make_rhs(std::forward<V>(val))};
-}
-
-// ---------------------------------------------------------------------------
-// Factory: like
-// ---------------------------------------------------------------------------
-
-template <typename Entity, typename T, typename V>
-constexpr auto like(T Entity::*col, V &&val) {
-    /*
-     * What this function does:
-     *   Builds a like_expr node representing "col LIKE val".
-     *
-     * Pitfalls:
-     *   - The pattern string (val) is sent as a PostgreSQL parameter ($N), so
-     *     the driver handles quoting; do NOT add extra quotes here.
-     *
-     */
-    return like_expr<column_ref<Entity, T>, detail::rhs_operand_t<V>>{atlas::col(col),
-                                                                      detail::make_rhs(std::forward<V>(val))};
-}
-
-template <typename E, typename T, typename Tag, typename V>
-constexpr auto like(column_ref<E, T, Tag> col, V &&val) {
-    return like_expr<column_ref<E, T, Tag>, detail::rhs_operand_t<V>>{col, detail::make_rhs(std::forward<V>(val))};
+[[nodiscard]] constexpr auto like(T Entity::*col, V &&val) {
+    return like(atlas::col(col), std::forward<V>(val));
 }
 
 // ---------------------------------------------------------------------------
@@ -452,7 +386,7 @@ constexpr auto is_not_null(column_ref<Entity, T, Tag> col) -> is_not_null_expr<c
 
 template <typename Entity, typename T, typename Container>
     requires detail::iterable_of<std::remove_cvref_t<Container>, T>
-constexpr auto in(T Entity::*col, Container &&vals) -> in_expr<column_ref<Entity, T>, detail::owned_values_t<Container>> {
+[[nodiscard]] constexpr auto in(T Entity::*col, Container &&vals) -> in_expr<column_ref<Entity, T>, detail::owned_values_t<T, Container>> {
     /*
      * What this function does:
      *   Builds an in_expr node representing "col IN ($1, $2, …)".
@@ -462,8 +396,8 @@ constexpr auto in(T Entity::*col, Container &&vals) -> in_expr<column_ref<Entity
      *     to emit one "$N" placeholder per element.
      *
      * Preconditions:
-     *   - Container must be range-iterable with elements that have a
-     *     postgres_codec.
+     *   - Container must be range-iterable, with elements that can be
+     *     compared with the column.
      *
      * Postconditions:
      *   - in_expr::values owns a copy of the elements, or the moved vector.
@@ -473,14 +407,14 @@ constexpr auto in(T Entity::*col, Container &&vals) -> in_expr<column_ref<Entity
      *     PostgreSQL error; the serialiser should handle this edge case.
      *
      */
-    return {atlas::col(col), detail::own_values(std::forward<Container>(vals))};
+    return {atlas::col(col), detail::own_values<T>(std::forward<Container>(vals))};
 }
 
 template <typename E, typename T, typename Tag, typename Container>
     requires detail::iterable_of<std::remove_cvref_t<Container>, T>
-constexpr auto in(column_ref<E, T, Tag> c, Container &&vals)
-    -> in_expr<column_ref<E, T, Tag>, detail::owned_values_t<Container>> {
-    return {c, detail::own_values(std::forward<Container>(vals))};
+[[nodiscard]] constexpr auto in(column_ref<E, T, Tag> c, Container &&vals)
+    -> in_expr<column_ref<E, T, Tag>, detail::owned_values_t<T, Container>> {
+    return {c, detail::own_values<T>(std::forward<Container>(vals))};
 }
 // ---------------------------------------------------------------------------
 // Factory: and_

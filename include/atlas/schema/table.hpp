@@ -26,11 +26,13 @@
 namespace atlas {
 
 namespace detail {
+// A column found by member pointer. Not named column_ref, which would hide the
+// query builder's atlas::column_ref from the rest of atlas::detail.
 template<typename... Columns>
-struct column_ref {
+struct table_column {
     using tuple_type = std::tuple<Columns...>;
 
-    constexpr column_ref(
+    constexpr table_column(
         std::string_view name,
         const tuple_type& columns,
         std::size_t index) noexcept
@@ -82,8 +84,8 @@ struct table_t {
     // Return a typed proxy to the column whose member_ptr == ptr, or nullopt
     // when the member is not mapped.
     template<typename MemberPtr>
-    [[nodiscard]] constexpr auto try_find_column(MemberPtr ptr) const -> std::optional<detail::column_ref<Columns...>> {
-        std::optional<detail::column_ref<Columns...>> found;
+    [[nodiscard]] constexpr auto try_find_column(MemberPtr ptr) const -> std::optional<detail::table_column<Columns...>> {
+        std::optional<detail::table_column<Columns...>> found;
 
         [&]<std::size_t... Indices>(std::index_sequence<Indices...>) {
             ([&] {
