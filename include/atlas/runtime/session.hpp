@@ -3,6 +3,7 @@
 #include "atlas/runtime/crud.hpp"
 #include "atlas/runtime/database.hpp"
 #include "atlas/runtime/select.hpp"
+#include "atlas/runtime/targeted.hpp"
 
 #include <cstddef>
 #include <expected>
@@ -212,12 +213,28 @@ public:
         return entity_select<Entity, session, decltype(query)>{*this, std::move(query)};
     }
 
+    // Starts an UPDATE of the rows a filter matches. See entity_update.
+    template<mapped_entity Entity>
+    [[nodiscard]] auto update() {
+        return entity_update<Entity, session, update_query<Entity>>{*this, atlas::update<Entity>()};
+    }
+
+    // Starts a DELETE of the rows a filter matches. See entity_remove.
+    template<mapped_entity Entity>
+    [[nodiscard]] auto remove() {
+        return entity_remove<Entity, session, remove_query<Entity>>{*this, atlas::remove<Entity>()};
+    }
+
     [[nodiscard]] auto transaction() -> pg_awaitable<session_transaction>;
 
 private:
     friend class session_transaction;
     template<mapped_entity, typename, typename>
     friend class entity_select;
+    template<mapped_entity, typename, typename, statement_scope>
+    friend class entity_update;
+    template<mapped_entity, typename, typename, statement_scope>
+    friend class entity_remove;
 
     // Runs a rendered query, or reports why it could not be rendered.
     [[nodiscard]] auto run(std::expected<sql_command, pg::error> command) -> pg_awaitable<pg::result> {
@@ -289,6 +306,18 @@ public:
         return entity_select<Entity, session_transaction, decltype(query)>{*this, std::move(query)};
     }
 
+    // Starts an UPDATE of the rows a filter matches. See entity_update.
+    template<mapped_entity Entity>
+    [[nodiscard]] auto update() {
+        return entity_update<Entity, session_transaction, update_query<Entity>>{*this, atlas::update<Entity>()};
+    }
+
+    // Starts a DELETE of the rows a filter matches. See entity_remove.
+    template<mapped_entity Entity>
+    [[nodiscard]] auto remove() {
+        return entity_remove<Entity, session_transaction, remove_query<Entity>>{*this, atlas::remove<Entity>()};
+    }
+
     [[nodiscard]] auto commit() -> pg_awaitable<void> {
         auto result = co_await transaction_.commit();
         if (result) {
@@ -319,6 +348,10 @@ private:
     friend class session;
     template<mapped_entity, typename, typename>
     friend class entity_select;
+    template<mapped_entity, typename, typename, statement_scope>
+    friend class entity_update;
+    template<mapped_entity, typename, typename, statement_scope>
+    friend class entity_remove;
 
     [[nodiscard]] auto run(std::expected<sql_command, pg::error> command) -> pg_awaitable<pg::result> {
         if (!command) {

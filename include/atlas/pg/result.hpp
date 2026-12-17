@@ -4,6 +4,7 @@
 #include "atlas/pg/types.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -39,6 +40,9 @@ public:
     [[nodiscard]] auto status() const noexcept -> result_status;
     [[nodiscard]] auto error_message() const noexcept -> std::string_view;
     [[nodiscard]] auto command_tag() const noexcept -> std::string_view;
+    // Rows the command inserted, updated, deleted or returned; zero for a
+    // command that does not report a count, such as BEGIN.
+    [[nodiscard]] auto affected_rows() const noexcept -> std::uint64_t;
     [[nodiscard]] auto column_type(std::size_t col) const -> std::expected<oid, error>;
 
 private:

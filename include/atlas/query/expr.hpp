@@ -18,6 +18,7 @@
 //   template parameters, making the "operand" concept structural rather than
 //   concrete.
 
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -26,6 +27,24 @@
 #include "atlas/query/source.hpp"
 
 namespace atlas {
+
+// ---------------------------------------------------------------------------
+// Internal: order_by_clause
+// ---------------------------------------------------------------------------
+
+namespace detail {
+
+template <typename Entity, typename T, typename Tag = void>
+struct order_by_clause {
+    using entity_type = Entity;
+    using value_type = T;
+    using tag_type = Tag;
+
+    T Entity::*col;
+    bool ascending = true;
+};
+
+} // namespace detail
 
 // ---------------------------------------------------------------------------
 // column_ref<Entity, T>
@@ -39,6 +58,9 @@ namespace atlas {
 //   - Preferred semantic helper: col(&Entity::member)
 //   - Also supported directly via CTAD:
 //       column_ref c{&Entity::member};
+//
+// The members below, and the comparison operators, build predicates. They are
+// defined in predicate.hpp, next to the functions they stand for.
 template <typename Entity, typename T, typename Tag = void>
 struct column_ref {
     using entity_type = Entity;
@@ -47,6 +69,26 @@ struct column_ref {
     using source_type = detail::source_from_parts_t<Entity, Tag>;
 
     T Entity::*ptr;
+
+    [[nodiscard]] constexpr auto is_null() const;
+    [[nodiscard]] constexpr auto is_not_null() const;
+
+    // Requires a text column.
+    template <typename V>
+    [[nodiscard]] constexpr auto like(V &&pattern) const;
+
+    template <typename Container>
+    [[nodiscard]] constexpr auto in(Container &&values) const;
+    template <typename V>
+    [[nodiscard]] constexpr auto in(std::initializer_list<V> values) const;
+
+    // The directions order_by() accepts.
+    [[nodiscard]] constexpr auto asc() const -> detail::order_by_clause<Entity, T, Tag> {
+        return {ptr, true};
+    }
+    [[nodiscard]] constexpr auto desc() const -> detail::order_by_clause<Entity, T, Tag> {
+        return {ptr, false};
+    }
 };
 
 // CTAD guide for direct construction from a raw member pointer.
@@ -114,85 +156,6 @@ struct member_to_col_ref<T Entity::*> {
 
 template <typename MPtr>
 using member_to_col_ref_t = typename member_to_col_ref<MPtr>::type;
-
-
-// Detect column_ref early; needed by make_rhs dispatch below.
-// The canonical is_column_ref_impl trait lives later in this header and
-// defines the is_column_ref concept — this variable template is a local
-// helper to keep the ordering simple without forward-declaration gymnastics.
-template<typename T> inline constexpr bool is_col_ref_v = false;
-template<typename E, typename T, typename Tag>
-inline constexpr bool is_col_ref_v<column_ref<E, T, Tag>> = true;
-
-// ---------------------------------------------------------------------------
-// rhs_operand<V> — maps a raw RHS argument type to the correct AST node type
-//
-// Primary template: any non-member-pointer type V -> literal<remove_cvref_t<V>>
-// Specialisations:
-//   - std::string_view                    ->  literal<std::string>, so a stored
-//                                             query does not refer to the text
-//   - member pointer T Entity::*          ->  column_ref<Entity, T> (Tag=void)
-//   - column_ref<Entity, T, Tag>          ->  column_ref<Entity, T, Tag>
-// The column_ref pass-through is what lets self-join ON clauses work:
-//   eq(col<emp>(&E::manager_id), col<mgr>(&E::id))
-// preserves both tags end-to-end.
-// ---------------------------------------------------------------------------
-
-template<typename V>
-struct rhs_operand {
-    static_assert(!std::is_member_pointer_v<V>,
-        "member function pointers are not valid RHS operands; "
-        "use a member data pointer or a value"
-    );
-    using type = literal<std::remove_cvref_t<V>>;
-};
-
-template<>
-struct rhs_operand<std::string_view> {
-    using type = literal<std::string>;
-};
-
-template<typename Entity, typename T>
-struct rhs_operand<T Entity::*> {
-    using type = column_ref<Entity, T>;
-};
-
-template<typename Entity, typename T, typename Tag>
-struct rhs_operand<column_ref<Entity, T, Tag>> {
-    using type = column_ref<Entity, T, Tag>;
-};
- 
-// Alias: resolves to literal<V> or column_ref<Entity,T> depending on V.
-// Always apply to the raw (possibly ref-qualified) V before remove_cvref_t
-// so that the member pointer specialisation fires correctly.
-template<typename V>
-using rhs_operand_t = typename rhs_operand<std::remove_cvref_t<V>>::type;
- 
-// make_rhs(v): constructs the correct AST node for a given RHS value.
-// Uses is_member_object_pointer_v (not is_member_pointer_v) to exclude
-// member function pointers, which rhs_operand's specialisation also rejects.
-template<typename V>
-constexpr auto make_rhs(V&& value) -> rhs_operand_t<V>
-{
-    using U = std::remove_cvref_t<V>;
-    if constexpr (std::is_member_object_pointer_v<U>) {
-        return rhs_operand_t<V>{value};
-    }
-    else if constexpr (is_col_ref_v<U>) {
-        // Pass-through: preserve the column_ref's Entity/T/Tag. We rebuild
-        // from .ptr because column_ref is an aggregate with a single
-        // member-pointer field, so brace-init from another column_ref
-        // would fail to match the aggregate.
-        return rhs_operand_t<V>{value.ptr};
-    }
-    else if constexpr (std::is_same_v<U, std::string_view>) {
-        return rhs_operand_t<V>{std::string{value}};
-    }
-    else {
-        return rhs_operand_t<V>{std::forward<V>(value)};
-    }
-}
-
 
 } // namespace detail
 

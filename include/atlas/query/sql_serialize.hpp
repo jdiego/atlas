@@ -12,9 +12,11 @@
 //     unmapped column with "/* ERROR: ... */" and does not show a value that
 //     could not be encoded.
 
+#include <cmath>
 #include <concepts>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -26,6 +28,7 @@
 #include "atlas/postgres/codec.hpp"
 #include "atlas/postgres/sql_command.hpp"
 #include "atlas/query/aggregate.hpp"
+#include "atlas/query/comparison.hpp"
 #include "atlas/query/expr.hpp"
 #include "atlas/query/predicate.hpp"
 #include "atlas/schema/identifier.hpp"
@@ -45,6 +48,22 @@ namespace atlas {
 // whose statements declare no table alias.
 enum class column_style : std::uint8_t { qualified, bare };
 
+namespace detail {
+
+// Whether Target can hold value, up to the rounding of a floating-point type.
+template <typename Target, typename T>
+[[nodiscard]] auto holds_value(T value) -> bool {
+    if constexpr (std::integral<T>) {
+        return std::in_range<Target>(value);
+    } else if constexpr (sizeof(T) > sizeof(Target)) {
+        return !std::isfinite(value) || std::abs(value) <= static_cast<T>(std::numeric_limits<Target>::max());
+    } else {
+        return true;
+    }
+}
+
+} // namespace detail
+
 struct serialize_context {
     column_style columns = column_style::qualified;
     sql_parameters params{};
@@ -63,6 +82,26 @@ struct serialize_context {
             params.emplace_back(std::nullopt);
         }
         return "$" + std::to_string(params.size());
+    }
+
+    // As bind, for a value that belongs to a column whose C++ type is Column. A
+    // number that the column's type cannot hold is a failure: sent as it is, it
+    // would be rejected by PostgreSQL or compared as another value.
+    template <typename Column, typename T>
+    [[nodiscard]] auto bind_as(const T &value) -> std::string {
+        using target = detail::comparison_type_t<Column>;
+        if constexpr (detail::is_optional_v<T>) {
+            return value ? bind_as<Column>(*value) : bind(std::optional<target>{});
+        } else if constexpr (detail::needs_range_check_v<T, target>) {
+            if (!detail::holds_value<target>(value)) {
+                fail(pg::error{"a query value is out of range for the type of its column", pg::errc::invalid_argument});
+                return bind(target{});
+            }
+            return bind(static_cast<target>(value));
+        } else {
+            static_assert(postgres_parameter<T>, "query value type has no PostgreSQL parameter codec");
+            return bind(value);
+        }
     }
 
     // Only the first failure is kept: later ones are often its consequence.
@@ -152,6 +191,11 @@ template <typename Entity, typename T, typename Tag, typename... Tables>
     }
     auto name = detail::quote_identifier(column->name);
     if (ctx.columns == column_style::bare) {
+        // The statement has a single table and no aliases, so a tag would be lost
+        // and the column read from the row being changed.
+        if constexpr (!std::is_void_v<Tag>) {
+            ctx.fail(pg::error{"UPDATE and DELETE cannot use a tagged column: " + name, pg::errc::invalid_argument});
+        }
         return name;
     }
     return detail::table_alias<Tag>(table.name) + "." + name;
@@ -194,16 +238,16 @@ template <typename AggExpr, typename... Tables>
 // Serialises the right-hand side of a binary predicate.
 //   - literal<T>:              appends param to ctx, returns "$N" placeholder.
 //   - column_ref<Entity,T>:    returns "alias.col_name" (no param appended).
+// Column is the C++ type of the column on the left, which the value must fit.
 
 namespace detail {
 
-template <typename Rhs, typename Db>
+template <typename Column, typename Rhs, typename Db>
 inline void walk_predicate_rhs(const Rhs &rhs, const Db &db, serialize_context &ctx, std::string &sql) {
     using R = std::remove_cvref_t<Rhs>;
 
     if constexpr (is_literal<R>) {
-        static_assert(postgres_parameter<decltype(rhs.value)>, "query value type has no PostgreSQL parameter codec");
-        sql += ctx.bind(rhs.value);
+        sql += ctx.template bind_as<Column>(rhs.value);
     } else if constexpr (is_column_ref<R>) {
         sql += serialize_column_ref(rhs, db, ctx);
     } else {
@@ -240,7 +284,7 @@ inline void walk_predicate(const Predicate &pred, const Db &db, serialize_contex
     if constexpr (is_comparison_predicate<Pred>) {
         sql += serialize_column_ref(pred.lhs, db, ctx);
         sql += comparison_operator<Pred>();
-        walk_predicate_rhs(pred.rhs, db, ctx, sql);
+        walk_predicate_rhs<typename decltype(pred.lhs)::value_type>(pred.rhs, db, ctx, sql);
     } else if constexpr (is_null_check<Pred>) {
         sql += serialize_column_ref(pred.col, db, ctx);
         sql += is_specialization_of<is_null_expr, Pred> ? " IS NULL" : " IS NOT NULL";
@@ -260,7 +304,8 @@ inline void walk_predicate(const Predicate &pred, const Db &db, serialize_contex
                 sql += ", ";
             }
             // Named because std::vector<bool> yields a proxy, not a bool.
-            sql += ctx.template bind<std::ranges::range_value_t<decltype(pred.values)>>(value);
+            sql += ctx.template bind_as<typename decltype(pred.col)::value_type,
+                                        std::ranges::range_value_t<decltype(pred.values)>>(value);
             first = false;
         }
         sql += ")";
@@ -283,8 +328,13 @@ inline void walk_predicate(const Predicate &pred, const Db &db, serialize_contex
 
 template <typename Rhs, typename... Tables>
 [[nodiscard]] std::string serialize_rhs(const Rhs &rhs, const storage_t<Tables...> &db, serialize_context &ctx) {
+    // Without a left-hand side there is no column type to fit, only the value's.
     std::string sql;
-    detail::walk_predicate_rhs(rhs, db, ctx, sql);
+    if constexpr (is_literal<Rhs>) {
+        detail::walk_predicate_rhs<decltype(rhs.value)>(rhs, db, ctx, sql);
+    } else {
+        detail::walk_predicate_rhs<void>(rhs, db, ctx, sql);
+    }
     return sql;
 }
 

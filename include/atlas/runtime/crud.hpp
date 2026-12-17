@@ -1,5 +1,6 @@
 #pragma once
 
+#include "atlas/detail/type_utils.hpp"
 #include "atlas/postgres/codec.hpp"
 #include "atlas/postgres/sql_command.hpp"
 #include "atlas/schema/identifier.hpp"
@@ -62,12 +63,6 @@ template<typename T>
     parameters.push_back(std::move(*encoded));
     return placeholder;
 }
-
-// The integer types std::in_range accepts: no bool and no character types.
-template<typename T>
-concept range_checkable_integer =
-    std::integral<T> && !std::same_as<T, bool> && !std::same_as<T, char> && !std::same_as<T, wchar_t> &&
-    !std::same_as<T, char8_t> && !std::same_as<T, char16_t> && !std::same_as<T, char32_t>;
 
 // Converts a caller's key to the mapped key type without changing its value. A
 // key that wrapped around would silently find, or delete, a different row.

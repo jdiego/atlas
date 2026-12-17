@@ -3,6 +3,8 @@
 
 #include <libpq-fe.h>
 
+#include <charconv>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <string>
@@ -224,6 +226,17 @@ auto result::command_tag() const noexcept -> std::string_view {
     }
     const char *tag = PQcmdStatus(impl_->handle.get());
     return tag == nullptr ? std::string_view{} : std::string_view{tag};
+}
+
+auto result::affected_rows() const noexcept -> std::uint64_t {
+    if (impl_ == nullptr || impl_->handle == nullptr) {
+        return 0U;
+    }
+    // Empty when the command reports no count, which leaves the zero in place.
+    const std::string_view text{PQcmdTuples(impl_->handle.get())};
+    std::uint64_t count = 0U;
+    std::from_chars(text.data(), text.data() + text.size(), count);
+    return count;
 }
 
 auto result::column_type(std::size_t col) const -> std::expected<oid, error> {
