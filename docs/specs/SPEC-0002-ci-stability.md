@@ -1,11 +1,12 @@
 # SPEC-0002 — CI Stability
 
-**Status:** Approved
+**Status:** Delivered
 **Date:** 2026-07-28
 **Areas:** ci
 **Components:** test/cmake, .github/workflows
 **Related:** SPEC-0003
 **Supersedes:** None
+**Tracking:** jdiego/atlas#15
 
 ---
 

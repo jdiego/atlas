@@ -4,8 +4,8 @@
 
 | ID | Title | Status | Areas | Components | Tracking |
 |---|---|---|---|---|---|
-| [SPEC-0001](SPEC-0001-async-cancellation-and-retry-hardening.md) | Async Cancellation and Retry Hardening | Approved | async-runtime | src/async, include/atlas/async | — |
-| [SPEC-0002](SPEC-0002-ci-stability.md) | CI Stability | Approved | ci | test/cmake, .github/workflows | — |
-| [SPEC-0003](SPEC-0003-runtime-correctness-and-recovery.md) | Runtime Correctness and Recovery | Approved | async-runtime | src/async, include/atlas/async, include/atlas/pg | — |
-| [SPEC-0004](SPEC-0004-phase-1-data-mapper.md) | Phase 1 Data Mapper | Approved | data-mapper | include/atlas/runtime, include/atlas/schema, include/atlas/postgres | — |
-| [SPEC-0005](SPEC-0005-phase-2-typed-queries.md) | Phase 2 Typed Queries | Approved | data-mapper, queries, async-runtime | include/atlas/runtime, include/atlas/query, src/async | — |
+| [SPEC-0001](SPEC-0001-async-cancellation-and-retry-hardening.md) | Async Cancellation and Retry Hardening | Delivered | async-runtime | src/async, include/atlas/async | [#14](https://github.com/jdiego/atlas/issues/14) |
+| [SPEC-0002](SPEC-0002-ci-stability.md) | CI Stability | Delivered | ci | test/cmake, .github/workflows | [#15](https://github.com/jdiego/atlas/issues/15) |
+| [SPEC-0003](SPEC-0003-runtime-correctness-and-recovery.md) | Runtime Correctness and Recovery | Delivered | async-runtime | src/async, include/atlas/async, include/atlas/pg | [#16](https://github.com/jdiego/atlas/issues/16) |
+| [SPEC-0004](SPEC-0004-phase-1-data-mapper.md) | Phase 1 Data Mapper | Delivered | data-mapper | include/atlas/runtime, include/atlas/schema, include/atlas/postgres | [#17](https://github.com/jdiego/atlas/issues/17) |
+| [SPEC-0005](SPEC-0005-phase-2-typed-queries.md) | Phase 2 Typed Queries | Delivered | data-mapper, queries, async-runtime | include/atlas/runtime, include/atlas/query, src/async | [#18](https://github.com/jdiego/atlas/issues/18) |

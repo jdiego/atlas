@@ -1,11 +1,12 @@
 # SPEC-0005 — Phase 2 Typed Queries
 
-**Status:** Approved
+**Status:** Delivered
 **Date:** 2026-12-15
 **Areas:** data-mapper, queries, async-runtime
 **Components:** include/atlas/runtime, include/atlas/query, src/async
 **Related:** SPEC-0001, SPEC-0003, SPEC-0004
 **Supersedes:** None
+**Tracking:** jdiego/atlas#18
 
 ---
 

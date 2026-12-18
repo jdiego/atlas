@@ -1,11 +1,12 @@
 # SPEC-0003 — Runtime Correctness and Recovery
 
-**Status:** Approved
+**Status:** Delivered
 **Date:** 2026-07-28
 **Areas:** async-runtime
 **Components:** src/async, include/atlas/async, include/atlas/pg
 **Related:** SPEC-0001, SPEC-0002, SPEC-0005
 **Supersedes:** None
+**Tracking:** jdiego/atlas#16
 
 ---
 

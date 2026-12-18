@@ -1,11 +1,12 @@
 # SPEC-0001 — Async Cancellation and Retry Hardening
 
-**Status:** Approved
+**Status:** Delivered
 **Date:** 2026-07-27
 **Areas:** async-runtime
 **Components:** src/async, include/atlas/async
 **Related:** SPEC-0003, SPEC-0005
 **Supersedes:** None
+**Tracking:** jdiego/atlas#14
 
 ---
 
