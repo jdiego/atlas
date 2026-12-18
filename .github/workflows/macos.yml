@@ -41,7 +41,8 @@ jobs:
             -DCMAKE_C_COMPILER=$LLVM_PREFIX/bin/clang \
             -DCMAKE_CXX_COMPILER=$LLVM_PREFIX/bin/clang++ \
             -D${PROJECT_NAME}_ENABLE_TESTING=ON \
-            -D${PROJECT_NAME}_ENABLE_STANDALONE=ON
+            -D${PROJECT_NAME}_ENABLE_STANDALONE=ON \
+            -D${PROJECT_NAME}_CONSUMER_BUILD_JOBS=2
 
       - name: Build
         run: |
