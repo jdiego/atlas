@@ -1,7 +1,5 @@
 # CI Stability Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Make the macOS and Ubuntu workflows deterministic while preserving strict maintainer checks and fixing the dead-transport query hang exposed by the pool test.
 
 **Architecture:** Keep maintainer build policy private to source-tree targets, make the nested package-contract build resource-bounded, and stop result draining as soon as libpq reports a transport failure. Tests cover both the installed CMake interface and the real PostgreSQL 18 connection path.
@@ -621,7 +619,7 @@ parent's exact compiler.
 
 ```bash
 git add test/CMakeLists.txt test/cmake/run_installed_consumer.cmake \
-  docs/specs/2026-07-28-ci-stability-design.md \
+  docs/specs/SPEC-0002-ci-stability.md \
   docs/plans/2026-07-28-ci-stability.md
 git commit -m "fix: preserve installed consumer compiler"
 ```

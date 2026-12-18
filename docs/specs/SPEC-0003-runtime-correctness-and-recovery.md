@@ -1,4 +1,14 @@
-# Runtime Correctness and Recovery
+# SPEC-0003 — Runtime Correctness and Recovery
+
+**Status:** Delivered
+**Date:** 2026-07-28
+**Areas:** async-runtime
+**Components:** src/async, include/atlas/async, include/atlas/pg
+**Related:** SPEC-0001, SPEC-0002, SPEC-0005
+**Supersedes:** None
+**Tracking:** jdiego/atlas#16
+
+---
 
 ## Goal
 
@@ -58,9 +68,12 @@ The SQLSTATE mapping will add `25P02` as `errc::transaction_aborted`. The new
 enumerator is appended so existing numeric values do not move.
 
 `rollback()` also marks the transaction finished and releases the lease as soon
-as PostgreSQL acknowledges it. A failed commit or rollback leaves the
-transaction active because the server state is not known to be clean; its
-destructor then performs the existing best-effort cleanup.
+as PostgreSQL acknowledges it. A failed `COMMIT` also finishes the transaction
+when PostgreSQL reports the session idle afterwards, because the server has then
+ended the transaction, as it does after a serialization failure or a deferred
+constraint violation; the error is still returned. Otherwise, and after a failed
+rollback, the transaction stays active because the server state is not known to
+be clean; its destructor then performs the existing best-effort cleanup.
 
 Every query and savepoint method rejects a finished or moved-from transaction.
 Move construction and move assignment transfer the optional lease and leave
