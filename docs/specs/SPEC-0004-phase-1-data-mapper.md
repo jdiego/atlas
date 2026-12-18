@@ -1,4 +1,13 @@
-# Phase 1 Data Mapper Design
+# SPEC-0004 — Phase 1 Data Mapper
+
+**Status:** Approved
+**Date:** 2026-09-09
+**Areas:** data-mapper
+**Components:** include/atlas/runtime, include/atlas/schema, include/atlas/postgres
+**Related:** SPEC-0005
+**Supersedes:** None
+
+---
 
 ## Objective
 

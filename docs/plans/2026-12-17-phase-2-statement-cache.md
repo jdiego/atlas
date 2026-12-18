@@ -1,6 +1,6 @@
 # Prepared Statement Cache Implementation Plan (Phase 2, PR 4)
 
-> **As delivered:** targeted `update<Entity>()` and `remove<Entity>()` do not use the cache, and entity updates and removals return the columns they use. The [design](../specs/2026-12-15-phase-2-typed-queries-design.md) explains why.
+> **As delivered:** targeted `update<Entity>()` and `remove<Entity>()` do not use the cache, and entity updates and removals return the columns they use. The [design](../specs/SPEC-0005-phase-2-typed-queries.md) explains why.
 
 **Goal:** CRUD and typed queries reuse statements prepared on their connection, within a bound that a benchmark justifies.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** C++23, Boost.Asio coroutines, libpq 18, boost.ut 2.3.1, CMake/CTest.
 
-**Spec:** `docs/specs/2026-12-15-phase-2-typed-queries-design.md`, delivery step 4. The branch `feat/phase-2-statement-cache` starts from `feat/phase-2-operators`, which holds steps 2 and 3.
+**Spec:** `docs/specs/SPEC-0005-phase-2-typed-queries.md`, delivery step 4. The branch `feat/phase-2-statement-cache` starts from `feat/phase-2-operators`, which holds steps 2 and 3.
 
 ## Global Constraints
 

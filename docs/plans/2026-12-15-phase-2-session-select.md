@@ -6,7 +6,7 @@
 
 **Tech Stack:** C++23, Boost.Asio coroutines, libpq 18, boost.ut 2.3.1, CMake/CTest.
 
-**Spec:** `docs/specs/2026-12-15-phase-2-typed-queries-design.md`, delivery step 1. Operators, comparison checks, targeted `update`/`remove`, transaction options and the statement cache belong to later plans.
+**Spec:** `docs/specs/SPEC-0005-phase-2-typed-queries.md`, delivery step 1. Operators, comparison checks, targeted `update`/`remove`, transaction options and the statement cache belong to later plans.
 
 ## Global Constraints
 
