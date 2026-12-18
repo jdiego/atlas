@@ -1,7 +1,5 @@
 # Transaction Completion Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Make transaction completion report PostgreSQL's actual outcome and release pool capacity immediately.
 
 **Architecture:** `pg::result` will expose libpq's command tag, and `transaction` will own its lease through `std::optional`. An acknowledged `COMMIT` or `ROLLBACK` moves the transaction to a final state and resets the optional lease; a `ROLLBACK` tag returned for `COMMIT` is reported as `transaction_aborted`.

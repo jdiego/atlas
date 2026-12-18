@@ -1,7 +1,5 @@
 # Async Cancellation and Retry Hardening Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Require libpq 18, cancel PostgreSQL queries without blocking the Asio executor, and make retry cleanup and backoff safe.
 
 **Architecture:** `async_connection` will drive libpq 18's `PGcancelConn` state machine with an Asio descriptor and expose transaction-abort and invalidation state through `pool_connection`. `with_timeout` will either drain a successfully cancelled query or invalidate a connection that cannot be made reusable. Retry delay calculation will be a small saturating helper, and rollback will depend on `PQtransactionStatus`.

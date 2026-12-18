@@ -1,7 +1,5 @@
 # Pool Recovery and Configuration Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Validate connection strings through libpq and restore unavailable pool capacity after transient outages.
 
 **Architecture:** The pool will parse and store its effective connection string once. Initial failures and dirty returned slots will each own one recovery coroutine that retries in bounded exponential cycles until success or shutdown; unavailable slots reduce `size()` temporarily but are never permanently retired.

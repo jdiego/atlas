@@ -1,7 +1,5 @@
 # Timeout Cleanup Policy Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Keep `cancellable_connection` minimal while resolving the cleanup budget from a per-call override, an optional connection provider, or the five-second library default.
 
 **Architecture:** Cancellation capability and cleanup configuration remain separate structural contracts. `with_timeout()` resolves the effective budget lazily only after an operation times out, then passes the selected value to the existing bounded cancel-and-drain routine. PostgreSQL-backed coverage proves that a non-positive budget invalidates a pooled connection and that the pool revives the slot.

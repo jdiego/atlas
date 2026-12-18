@@ -1,7 +1,5 @@
 # Pool Hygiene and Waiters Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Recirculate only clean PostgreSQL sessions and ensure timed-out acquires leave no stale queue entries.
 
 **Architecture:** `async_connection` will expose one internal reuse predicate combining transport, query-stream, and transaction state. The pool's waiter storage will move from deferred callbacks in `std::queue` to explicit waiter objects in a strand-owned `std::list`, allowing timeout to erase its own node in constant time.
