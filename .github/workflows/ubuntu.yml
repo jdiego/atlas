@@ -59,7 +59,8 @@ jobs:
             -DCMAKE_INSTALL_PREFIX=$INSTALL_LOCATION \
             -D${PROJECT_NAME}_ENABLE_TESTING=ON \
             -D${PROJECT_NAME}_ENABLE_STANDALONE=ON \
-            -D${PROJECT_NAME}_ENABLE_CODE_COVERAGE=ON
+            -D${PROJECT_NAME}_ENABLE_CODE_COVERAGE=ON \
+            -D${PROJECT_NAME}_CONSUMER_BUILD_JOBS=4
 
       - name: Build
         run: cmake --build build --config $BUILD_TYPE -j$(nproc)
