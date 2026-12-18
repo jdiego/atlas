@@ -104,6 +104,10 @@ Key types and their roles:
 
 Use `std::expected<T, pg::error>` for all fallible operations. Propagate with `if (!res) { co_return std::unexpected(res.error()); }`. Never throw; never silently discard errors.
 
+## Specs and issues
+
+Approved designs live in `docs/specs/` as `SPEC-NNNN-<slug>.md`, listed in the generated `docs/specs/index.md`; implementation plans live in `docs/plans/`. Issues are tracked in `jdiego/atlas` itself, where the four `kdd:*` labels (`kdd:tracking`, `kdd:delivery`, `kdd:follow-up`, `kdd:decision-needed`) exist.
+
 ## Code style
 
 Formatting is enforced by `.clang-format` (LLVM-based) and `.clang-tidy` (strict, `*` minus fuchsia/google/zircon/abseil/altera/llvm families). Run `make fix-format` before committing. The PostToolUse hook in `.claude/settings.json` auto-formats C/C++ files on every edit.
