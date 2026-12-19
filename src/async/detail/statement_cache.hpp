@@ -1,8 +1,11 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <format>
 #include <iterator>
 #include <list>
+#include <random>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -22,7 +25,7 @@ namespace atlas::detail {
 class statement_cache {
 public:
     statement_cache(std::size_t capacity, int backend_pid)
-        : capacity_{capacity}, prefix_{"atlas_" + std::to_string(backend_pid) + "_"} {
+        : capacity_{capacity}, prefix_{std::format("atlas_{:016x}_{}_", random_prefix(), backend_pid)} {
     }
 
     // `by_sql_` points into `entries_`.
@@ -47,9 +50,12 @@ public:
         return &found->second->name;
     }
 
-    // A name for the next prepare. Names are never reused, and carry the backend
-    // pid so that connections sharing one server session, as they do behind a
-    // transaction pooler, cannot run each other's statements.
+    // A name for the next prepare. Names are never reused, and start with a
+    // random prefix so that connections sharing one server session, as they do
+    // behind a transaction pooler, cannot run each other's statements. The
+    // backend pid alone would not do: a pooler may report the same pid to
+    // several clients. At most 55 bytes long, a name stays within the 63 that
+    // PostgreSQL compares.
     [[nodiscard]] auto begin_prepare() -> std::string {
         abandoned_.push_back(prefix_ + std::to_string(++last_number_));
         return abandoned_.back();
@@ -88,6 +94,12 @@ private:
         std::string sql;
         std::string name;
     };
+
+    // 64 bits, drawn once per connection.
+    [[nodiscard]] static auto random_prefix() -> std::uint64_t {
+        std::random_device source;
+        return (std::uint64_t{source()} << 32U) ^ std::uint64_t{source()};
+    }
 
     void abandon(std::list<entry>::iterator unused) {
         by_sql_.erase(unused->sql);

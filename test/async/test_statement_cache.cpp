@@ -92,6 +92,17 @@ ut::suite<"async/statement_cache"> statement_cache_suite = [] {
         expect(add(other, "SELECT 1") != first);
     };
 
+    // Behind a pooler two clients can report the same backend pid.
+    "caches given the same backend pid name their statements differently"_test = [] {
+        statement_cache cache{2, 7};
+        statement_cache other{2, 7};
+
+        const auto name = add(cache, "SELECT 1");
+
+        expect(name.starts_with("atlas_"));
+        expect(add(other, "SELECT 1") != name);
+    };
+
     "a capacity of zero turns the cache off"_test = [] {
         expect(!statement_cache{0, 7}.enabled());
         expect(statement_cache{1, 7}.enabled());
