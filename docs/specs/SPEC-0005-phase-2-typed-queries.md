@@ -168,6 +168,15 @@ store a rounded or shifted value without an error.
 as needed behind a pooler that does not support prepared statements.
 
 - `LIMIT` and `OFFSET` become parameters so paging reuses one statement.
+- Statement names are `atlas_<prefix>_<backend pid>_<n>`. The prefix is 64
+  random bits drawn when the connection opens, and `n` counts that connection's
+  prepares, so a name is never reused. The pid alone is not enough: a pooler
+  that keeps prepared statements may report one pid to several clients, which
+  would then share names. A name stays within the 63 bytes PostgreSQL compares.
+  If the platform has no random source, opening the connection still succeeds:
+  the prefix is then mixed from the steady and system clocks, the cache's
+  address and a process-wide count, so two connections opened in one clock tick
+  still get different prefixes.
 - An entry is recorded only after PostgreSQL acknowledges the prepare. A prepared
   statement survives a rollback, so the cache needs no transaction tracking.
 - Evicted statements are closed on the server with `PQsendClosePrepared`.

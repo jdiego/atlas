@@ -1,8 +1,15 @@
 #pragma once
 
+#include <atomic>
+#include <bit>
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <format>
 #include <iterator>
 #include <list>
+#include <random>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -21,8 +28,11 @@ namespace atlas::detail {
 // for a statement the server may not have.
 class statement_cache {
 public:
-    statement_cache(std::size_t capacity, int backend_pid)
-        : capacity_{capacity}, prefix_{"atlas_" + std::to_string(backend_pid) + "_"} {
+    // 64 bits for the names' prefix. It may throw; the cache then falls back.
+    using entropy_source = auto (*)() -> std::uint64_t;
+
+    statement_cache(std::size_t capacity, int backend_pid, entropy_source source = random_device_bits)
+        : capacity_{capacity}, prefix_{std::format("atlas_{:016x}_{}_", draw_prefix(source, this), backend_pid)} {
     }
 
     // `by_sql_` points into `entries_`.
@@ -47,9 +57,12 @@ public:
         return &found->second->name;
     }
 
-    // A name for the next prepare. Names are never reused, and carry the backend
-    // pid so that connections sharing one server session, as they do behind a
-    // transaction pooler, cannot run each other's statements.
+    // A name for the next prepare. Names are never reused, and start with a
+    // random prefix so that connections sharing one server session, as they do
+    // behind a transaction pooler, cannot run each other's statements. The
+    // backend pid alone would not do: a pooler may report the same pid to
+    // several clients. At most 55 bytes long, a name stays within the 63 that
+    // PostgreSQL compares.
     [[nodiscard]] auto begin_prepare() -> std::string {
         abandoned_.push_back(prefix_ + std::to_string(++last_number_));
         return abandoned_.back();
@@ -88,6 +101,41 @@ private:
         std::string sql;
         std::string name;
     };
+
+    [[nodiscard]] static auto random_device_bits() -> std::uint64_t {
+        std::random_device device;
+        return (std::uint64_t{device()} << 32U) ^ std::uint64_t{device()};
+    }
+
+    // Drawn once per connection. `std::random_device` may throw, when it is
+    // built or called, if the platform has no entropy; a cache must still be
+    // built, so the prefix then comes from the clocks, the cache's address and
+    // a count of such caches, which keeps two built in one clock tick apart.
+    [[nodiscard]] static auto draw_prefix(entropy_source source, const void *salt) noexcept -> std::uint64_t {
+        try {
+            return source();
+        } catch (const std::exception &) {
+            return fallback_prefix(salt);
+        }
+    }
+
+    [[nodiscard]] static auto fallback_prefix(const void *salt) noexcept -> std::uint64_t {
+        static std::atomic<std::uint64_t> drawn{0};
+        auto mixed =
+            splitmix64(static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
+        mixed =
+            splitmix64(mixed ^ static_cast<std::uint64_t>(std::chrono::system_clock::now().time_since_epoch().count()));
+        mixed = splitmix64(mixed ^ static_cast<std::uint64_t>(std::bit_cast<std::uintptr_t>(salt)));
+        return splitmix64(mixed ^ drawn.fetch_add(1, std::memory_order_relaxed));
+    }
+
+    // Spreads close inputs over unrelated outputs.
+    [[nodiscard]] static constexpr auto splitmix64(std::uint64_t value) noexcept -> std::uint64_t {
+        value += 0x9e3779b97f4a7c15U;
+        value = (value ^ (value >> 30U)) * 0xbf58476d1ce4e5b9U;
+        value = (value ^ (value >> 27U)) * 0x94d049bb133111ebU;
+        return value ^ (value >> 31U);
+    }
 
     void abandon(std::list<entry>::iterator unused) {
         by_sql_.erase(unused->sql);

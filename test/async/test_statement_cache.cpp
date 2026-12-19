@@ -3,6 +3,8 @@
 
 #include "async/detail/statement_cache.hpp"
 
+#include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -90,6 +92,28 @@ ut::suite<"async/statement_cache"> statement_cache_suite = [] {
 
         expect(add(cache, "SELECT 1") != first);
         expect(add(other, "SELECT 1") != first);
+    };
+
+    // Behind a pooler two clients can report the same backend pid.
+    "caches given the same backend pid name their statements differently"_test = [] {
+        statement_cache cache{2, 7};
+        statement_cache other{2, 7};
+
+        const auto name = add(cache, "SELECT 1");
+
+        expect(name.starts_with("atlas_"));
+        expect(add(other, "SELECT 1") != name);
+    };
+
+    "without a random source the names still differ between caches"_test = [] {
+        const auto failing_source = []() -> std::uint64_t { throw std::runtime_error{"no entropy"}; };
+        statement_cache cache{2, 7, failing_source};
+        statement_cache other{2, 7, failing_source};
+
+        const auto name = add(cache, "SELECT 1");
+
+        expect(name.starts_with("atlas_"));
+        expect(add(other, "SELECT 1") != name);
     };
 
     "a capacity of zero turns the cache off"_test = [] {
