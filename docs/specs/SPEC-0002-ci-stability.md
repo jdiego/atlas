@@ -52,6 +52,32 @@ and no longer tests the configuration that the workflow requested.
 
 The test will retain its existing 180-second outer timeout.
 
+### Installed-consumer program
+
+The contract builds a small consumer in `test/cmake/installed-consumer/`, not
+the test suite. Compiling the suite made the contract's cost grow with every
+test file: it reached 155 seconds on macOS with one job and 86 seconds on
+Ubuntu with four, against the 180-second timeout, and Ubuntu had already timed
+out once. The suite also compiled with the source tree's `src/` directory on its
+include path, so it was not a strict check of the installed package.
+
+The consumer knows Atlas only through `find_package`. Its contract is:
+
+- every public header under `include/atlas/` in the source tree is present in
+  the installed package;
+- one translation unit includes every installed header, and a second one uses
+  the runtime, so a header that does not compile from the package, or that
+  defines something twice when two translation units include it, fails the
+  build;
+- without `ATLAS_TEST_CONNINFO` the program renders DDL and calls into the
+  compiled library; with it, it also inserts, selects and removes one entity
+  through `session` against PostgreSQL;
+- the installed package configuration still requires libpq 18 or later.
+
+Its cost grows with the public headers, not with the tests. The Install
+workflow still compiles and runs the complete test suite against an installed
+package, outside the 180-second limit.
+
 ### Pool recovery
 
 The server-side termination test will continue to exercise the real PostgreSQL
@@ -79,17 +105,19 @@ Rejected because the diagnostic is emitted while compiling consumer code and
 only becomes fatal because Atlas exports `-Werror`. Suppression would address
 one compiler warning while preserving the incorrect package interface.
 
-### Replace the installed-consumer suite with a minimal smoke program
+### Keep compiling the full suite and raise the job count or the timeout
 
-Deferred. A smoke consumer would reduce compile cost, but the current full
-suite also validates that all public headers and runtime behavior work from an
-installed package. Serial compilation is the smaller change and preserves that
-coverage.
+Rejected (jdiego/atlas#25). The contract would need a larger budget each time
+a test file is added, and a compiler with more jobs is what crashed Apple Clang
+in the first place. The consumer program checks what the suite checked about
+the package, at a cost that does not grow with the tests.
 
 ## Testing
 
 - inspect the generated installed target and verify it contains no `-Werror`;
 - run the installed-consumer contract with the default serial build;
+- run the installed-consumer contract with and without `ATLAS_TEST_CONNINFO`,
+  and against an unreachable server, which must fail rather than hang;
 - run the pool recovery test repeatedly against PostgreSQL 18;
 - build and run the complete development test suite;
 - run the warnings-as-errors preset;
