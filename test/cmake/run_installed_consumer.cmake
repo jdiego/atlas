@@ -41,17 +41,40 @@ foreach(atlas_target_file IN LISTS atlas_installed_target_files)
     endif()
 endforeach()
 
+# Every public header in the source tree must be installed: the consumer below
+# compiles what was installed, so a header left out of the install rules would
+# otherwise go unnoticed.
+set(atlas_installed_include_dir "${ATLAS_PACKAGE_STAGE}/include")
+file(
+    GLOB_RECURSE atlas_source_headers
+    RELATIVE "${ATLAS_SOURCE_DIR}/include"
+    "${ATLAS_SOURCE_DIR}/include/atlas/*.hpp"
+)
+if(NOT atlas_source_headers)
+    message(FATAL_ERROR "No public header found under ${ATLAS_SOURCE_DIR}/include/atlas")
+endif()
+set(atlas_missing_headers "")
+foreach(atlas_header IN LISTS atlas_source_headers)
+    if(NOT EXISTS "${atlas_installed_include_dir}/${atlas_header}")
+        list(APPEND atlas_missing_headers "${atlas_header}")
+    endif()
+endforeach()
+if(atlas_missing_headers)
+    list(JOIN atlas_missing_headers "\n  " atlas_missing_list)
+    message(FATAL_ERROR "Atlas install omitted public headers:\n  ${atlas_missing_list}")
+endif()
+
 execute_process(
     COMMAND
         "${CMAKE_COMMAND}"
-        -S "${ATLAS_SOURCE_DIR}/test"
+        -S "${ATLAS_SOURCE_DIR}/test/cmake/installed-consumer"
         -B "${ATLAS_CONSUMER_BINARY_DIR}"
         -G "${ATLAS_GENERATOR}"
         "-DCMAKE_BUILD_TYPE=${ATLAS_BUILD_CONFIG}"
         "-DCMAKE_CXX_FLAGS=${ATLAS_PARENT_CXX_FLAGS}"
         "-DCMAKE_CXX_COMPILER=${ATLAS_PARENT_CXX_COMPILER}"
         "-DCMAKE_PREFIX_PATH=${ATLAS_PACKAGE_STAGE}"
-        -DTEST_USE_INSTALLED_VERSION=ON
+        "-DATLAS_INSTALLED_INCLUDE_DIR=${atlas_installed_include_dir}"
     RESULT_VARIABLE configure_result
     OUTPUT_VARIABLE configure_output
     ERROR_VARIABLE configure_error
@@ -99,7 +122,7 @@ endif()
 execute_process(
     COMMAND
         "${CMAKE_COMMAND}" --build "${ATLAS_CONSUMER_BINARY_DIR}"
-        --target atlas_test_suite
+        --target atlas_installed_consumer
         --config "${ATLAS_BUILD_CONFIG}"
         --parallel "${ATLAS_CONSUMER_BUILD_JOBS}"
     RESULT_VARIABLE build_result
