@@ -12,7 +12,14 @@ execute_process(
     OUTPUT_VARIABLE configure_output
     ERROR_VARIABLE configure_error
 )
+# A failed probe must not stay cached: after an in-place compiler upgrade, the same build directory would otherwise keep
+# reporting the old compiler.
+file(READ "${ATLAS_PROBE_BINARY_DIR}/CMakeCache.txt" probe_cache)
 file(REMOVE_RECURSE "${ATLAS_PROBE_BINARY_DIR}")
+string(FIND "${probe_cache}" "ATLAS_HAS_STRUCTURED_BINDING_PACKS:" cached_position)
+if(NOT cached_position EQUAL -1)
+    message(FATAL_ERROR "A failed structured binding pack probe stayed in the cache")
+endif()
 
 set(configure_log "${configure_output}\n${configure_error}")
 if(configure_result EQUAL 0)

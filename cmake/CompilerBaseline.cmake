@@ -20,8 +20,21 @@ int main() {}
 endblock()
 
 if(NOT ATLAS_HAS_STRUCTURED_BINDING_PACKS)
+    # Forget the failure, so the next configure probes again after the compiler is upgraded in place.
+    unset(ATLAS_HAS_STRUCTURED_BINDING_PACKS CACHE)
     message(
         FATAL_ERROR
             "Atlas requires a C++26 compiler with structured binding packs: GCC 16, Clang 21 or Apple Clang 21, or newer."
+    )
+endif()
+
+# The compiler can build Atlas, but an older CMake may not know the flag that puts it in C++26 mode. The probe then ran
+# in an older standard, where some compilers accept structured binding packs as an extension, and CMake would stop later
+# with its own dialect error. Say what is missing instead.
+if(NOT "cxx_std_26" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
+    message(
+        FATAL_ERROR
+            "Atlas requires C++26, but CMake ${CMAKE_VERSION} does not know how to put ${CMAKE_CXX_COMPILER_ID} "
+            "${CMAKE_CXX_COMPILER_VERSION} in C++26 mode. Use a newer CMake."
     )
 endif()
