@@ -3,7 +3,7 @@
 **Status:** Approved
 **Date:** 2026-12-20
 **Areas:** build, ci
-**Components:** CMakeLists.txt, cmake, test, .github/workflows, README.md, CLAUDE.md
+**Components:** CMakeLists.txt, cmake, test, standalone, benchmark, Makefile, .github/workflows, README.md, CLAUDE.md
 **Related:** SPEC-0002, SPEC-0006
 **Supersedes:** None
 **Tracking:** None
@@ -29,9 +29,13 @@ before SPEC-0006's views can land.
   `INTERFACE` for the header-only build and `PUBLIC` otherwise.
   `cmake/StandardSettings.cmake` sets `CMAKE_CXX_STANDARD 23` when the caller
   has not set one.
-- The test suite and the installed-consumer test ask for `cxx_std_23` as well.
+- The test suite, the installed-consumer test, the standalone program and the
+  benchmark ask for `cxx_std_23` as well. The compile-fail tests pass
+  `-std=c++23`, and `make check` runs cppcheck with `--std=c++23`.
 - The Linux jobs (`ubuntu.yml`, `standalone.yml`, `install.yml`) run on
-  `ubuntu-24.04` with `g++-14` and the distribution's Boost, 1.83. The macOS
+  `ubuntu-24.04` with `g++-14` and the distribution's Boost, 1.83.
+  `documentation.yaml`, which runs on release tags, configures Atlas with
+  `g++-14` on the same image. The macOS
   job runs on `macos-15` with Homebrew LLVM and Boost 1.90.
 - The README asks for "a C++23 compiler". CLAUDE.md lists GCC 13 and
   Clang 16.
@@ -59,7 +63,9 @@ extension, with a warning.
 ## The build
 
 - Every `cxx_std_23` becomes `cxx_std_26`: the library target (both branches),
-  the test suite and the installed-consumer test. `CMAKE_CXX_STANDARD`
+  the test suite, the installed-consumer test, the standalone program and the
+  benchmark. The compile-fail tests and `make check` move to C++26 as well.
+  `CMAKE_CXX_STANDARD`
   defaults to 26. CMake 3.25 already knows C++26, so the minimum CMake version
   does not change.
 - Configure fails on a compiler that cannot build Atlas, with a message that
@@ -90,6 +96,8 @@ extension, with a warning.
   PGDG repository for libpq 18.
 - The installed-consumer test configures with the parent build's compiler, as
   SPEC-0002 requires, so it picks up `g++-16` without a change of its own.
+- `documentation.yaml` moves to `ubuntu-26.04` and `g++-16` too. Otherwise
+  the configure check would stop the release documentation build.
 - `macos.yml` does not change. Homebrew LLVM is newer than Clang 21.
 - No job tests Boost 1.90 on Linux. The macOS job already covers 1.90.
 
