@@ -15,7 +15,7 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     # Without a server every async integration suite runs zero tests, so the
     # layer that talks to PostgreSQL would go entirely unexercised in CI.
@@ -45,17 +45,17 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ca-certificates postgresql-common gcc-14 g++-14
+          sudo apt-get install -y ca-certificates postgresql-common gcc-16 g++-16
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y libboost-all-dev libpq-dev pkg-config
+          sudo apt-get install -y libboost1.83-all-dev libpq-dev pkg-config
           pkg-config --atleast-version=18 libpq
 
       - name: Configure
         run: |
           cmake -B build \
             -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
-            -DCMAKE_C_COMPILER=gcc-14 \
-            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER=gcc-16 \
+            -DCMAKE_CXX_COMPILER=g++-16 \
             -DCMAKE_INSTALL_PREFIX=$INSTALL_LOCATION \
             -D${PROJECT_NAME}_ENABLE_TESTING=ON \
             -D${PROJECT_NAME}_ENABLE_STANDALONE=ON \
