@@ -1,4 +1,6 @@
 #pragma once
+
+#include "atlas/detail/baseline.hpp"
 //
 // Table source identity for query builder nodes.
 //

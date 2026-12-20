@@ -1,5 +1,7 @@
 #pragma once
 
+#include "atlas/detail/baseline.hpp"
+
 #include <concepts>
 #include <tuple>
 

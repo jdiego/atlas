@@ -158,6 +158,15 @@ if(NOT TEST_USE_INSTALLED_VERSION)
                 "-DATLAS_DEPENDENCY_DIRS=$<JOIN:$<TARGET_PROPERTY:${TEST_SUITE},INCLUDE_DIRECTORIES>,|>"
                 -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_invalid_queries.cmake
         )
+        add_test(
+            NAME atlas_requires_cpp26
+            COMMAND
+                ${CMAKE_COMMAND}
+                -DATLAS_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+                -DATLAS_INCLUDE_DIR=${CMAKE_CURRENT_LIST_DIR}/../include
+                "-DATLAS_DEPENDENCY_DIRS=$<JOIN:$<TARGET_PROPERTY:${TEST_SUITE},INCLUDE_DIRECTORIES>,|>"
+                -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_cpp26_baseline.cmake
+        )
     endif()
     set_tests_properties(
         atlas_package_rejects_old_libpq

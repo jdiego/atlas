@@ -1,5 +1,7 @@
 #pragma once
 
+#include "atlas/detail/baseline.hpp"
+
 #include <string>
 #include <string_view>
 #include <utility>
