@@ -32,7 +32,7 @@ CPMAddPackage(
 file(GLOB sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
 add_executable(${APP_EXECUTABLE_NAME} ${sources})
 
-target_compile_features(${APP_EXECUTABLE_NAME} PRIVATE cxx_std_23)
+target_compile_features(${APP_EXECUTABLE_NAME} PRIVATE cxx_std_26)
 
 target_link_libraries(${APP_EXECUTABLE_NAME}
     PRIVATE

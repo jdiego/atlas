@@ -53,7 +53,7 @@ target_include_directories(${TEST_SUITE} PRIVATE ${ut_SOURCE_DIR}/include ${CMAK
 target_link_libraries(${TEST_SUITE} PRIVATE Boost::ut ${MODULE_NAME}::${MODULE_NAME} PkgConfig::ATLAS_LIBPQ)
 
 
-target_compile_features(${TEST_SUITE} PRIVATE cxx_std_23)
+target_compile_features(${TEST_SUITE} PRIVATE cxx_std_26)
 
 # Disable Boost.UT C++20 modules (CI compilers may enable modules automatically)
 target_compile_definitions(${TEST_SUITE} PRIVATE BOOST_UT_DISABLE_MODULE)

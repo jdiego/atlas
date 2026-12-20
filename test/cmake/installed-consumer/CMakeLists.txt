@@ -24,7 +24,7 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/all_headers.cpp" CONTENT "${a
 
 add_executable(atlas_installed_consumer main.cpp "${CMAKE_CURRENT_BINARY_DIR}/all_headers.cpp")
 target_link_libraries(atlas_installed_consumer PRIVATE atlas::atlas)
-target_compile_features(atlas_installed_consumer PRIVATE cxx_std_23)
+target_compile_features(atlas_installed_consumer PRIVATE cxx_std_26)
 
 enable_testing()
 add_test(NAME atlas_installed_consumer COMMAND atlas_installed_consumer)

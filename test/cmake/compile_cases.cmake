@@ -14,7 +14,7 @@ endforeach()
 
 function(compile_case name)
     execute_process(
-        COMMAND "${ATLAS_CXX_COMPILER}" -std=c++23 -fsyntax-only "-DATLAS_CASE=${name}" ${include_flags}
+        COMMAND "${ATLAS_CXX_COMPILER}" -std=c++26 -fsyntax-only "-DATLAS_CASE=${name}" ${ATLAS_CASE_FLAGS} ${include_flags}
                 "${ATLAS_CASES_SOURCE}"
         RESULT_VARIABLE result
         ERROR_VARIABLE errors
