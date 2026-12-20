@@ -1,6 +1,6 @@
 # Atlas
 
-Atlas is a modern C++23 ORM and asynchronous PostgreSQL client built around plain entities, external compile-time mappings, and an explicit Data Mapper runtime.
+Atlas is a modern C++26 ORM and asynchronous PostgreSQL client built around plain entities, external compile-time mappings, and an explicit Data Mapper runtime.
 
 The project is under active development. The available ORM surface covers mapping, common PostgreSQL codecs, primary-key CRUD, typed queries over one entity, connection pooling, and explicit RAII transactions.
 
@@ -18,8 +18,8 @@ The runtime API is asynchronous and returns `std::expected` inside Boost.Asio aw
 
 ## Requirements
 
-- CMake 3.25 or newer;
-- a C++23 compiler;
+- CMake 3.30 or newer (4.3 or newer with Apple Clang);
+- a C++26 compiler (GCC 16, Clang 21 or Apple Clang 21, or newer);
 - Boost.Asio headers;
 - PostgreSQL `libpq` 18 or newer, discoverable through `pkg-config`.
 

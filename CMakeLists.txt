@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25...4.2)
+cmake_minimum_required(VERSION 3.30...4.2)
 # ##############################################################################
 # Define the Project Name and Description
 # ##############################################################################
@@ -44,6 +44,7 @@ endif()
 # Setup project
 # ##############################################################################
 include(cmake/StandardSettings.cmake)
+include(cmake/CompilerBaseline.cmake)
 include(cmake/Utils.cmake)
 include(cmake/CompilerWarnings.cmake)
 
@@ -205,7 +206,7 @@ if(${PROJECT_NAME_UPPERCASE}_BUILD_HEADERS_ONLY)
         "The PostgreSQL client API uses PIMPL and links libpq as a private implementation dependency."
     )
     add_library(${PROJECT_NAME_LOWERCASE} INTERFACE)
-    target_compile_features(${PROJECT_NAME_LOWERCASE} INTERFACE cxx_std_23)
+    target_compile_features(${PROJECT_NAME_LOWERCASE} INTERFACE cxx_std_26)
     target_link_libraries(
         ${PROJECT_NAME_LOWERCASE}
         INTERFACE Boost::boost
@@ -228,7 +229,7 @@ if(${PROJECT_NAME_UPPERCASE}_BUILD_HEADERS_ONLY)
     )
 else()
     add_library(${PROJECT_NAME_LOWERCASE})
-    target_compile_features(${PROJECT_NAME_LOWERCASE} PUBLIC cxx_std_23)
+    target_compile_features(${PROJECT_NAME_LOWERCASE} PUBLIC cxx_std_26)
     verbose_message("Added all header and implementation files.\n")
 
     target_sources(

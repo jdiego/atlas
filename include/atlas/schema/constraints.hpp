@@ -1,4 +1,6 @@
 #pragma once
+
+#include "atlas/detail/baseline.hpp"
 //
 // Tag types representing SQL column constraints.
 //

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "atlas/detail/baseline.hpp"
+
 // Quotes SQL identifiers. Every generator that emits a table or column name
 // (DDL, CRUD, query builder) must go through these helpers: quoting only some
 // of them would make a mixed-case name refer to two different objects.
