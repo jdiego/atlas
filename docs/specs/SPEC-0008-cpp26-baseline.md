@@ -66,8 +66,17 @@ extension, with a warning.
   the test suite, the installed-consumer test, the standalone program and the
   benchmark. The compile-fail tests and `make check` move to C++26 as well.
   `CMAKE_CXX_STANDARD`
-  defaults to 26. CMake 3.25 already knows C++26, so the minimum CMake version
-  does not change.
+  defaults to 26.
+- The minimum CMake rises from 3.25 to 3.30. CMake 3.25 knows the
+  `cxx_std_26` feature but not the flag that puts a compiler in C++26 mode.
+  That flag arrives per compiler: in 3.27 for Clang, 3.30 for GCC and 4.3 for
+  Apple Clang (`Modules/Compiler/Clang.cmake`, `GNU.cmake` and
+  `AppleClang-CXX.cmake` in CMake's sources). Atlas declares 3.30, the
+  strictest of the Linux compilers. It does not declare 4.3 for everyone,
+  because that would turn away GCC users on Ubuntu 26.04, whose own CMake is
+  4.2. Apple Clang's higher floor is enforced by a configure check instead:
+  when CMake cannot put the compiler in C++26 mode, configure stops and says
+  to use a newer CMake.
 - Configure fails on a compiler that cannot build Atlas, with a message that
   names the minimum compilers. The check compiles a small structured binding
   pack with `check_cxx_source_compiles` rather than comparing version numbers,
@@ -84,7 +93,7 @@ extension, with a warning.
 | GCC | 16 |
 | Clang | 21 |
 | Apple Clang | 21 |
-| CMake | 3.25 (unchanged) |
+| CMake | 3.30; 4.3 with Apple Clang |
 | Boost | 1.83 (unchanged, see Risks) |
 | libpq | 18 (unchanged) |
 
@@ -137,7 +146,8 @@ other C++26 features; those come in when a spec needs them.
 ## Breaking changes
 
 Anyone who builds Atlas, or compiles against an installed Atlas, needs a C++26
-compiler from the table above. The library's API and behaviour do not change.
+compiler and a CMake from the table above. The library's API and behaviour do
+not change.
 
 ## Deliberate exclusions
 
@@ -145,5 +155,5 @@ compiler from the table above. The library's API and behaviour do not change.
   contracts, pack indexing).
 - Supporting older compilers through a C++23 fallback for views.
 - Windows and MSVC, which Atlas does not support today.
-- Changing the minimum CMake, Boost or libpq versions, unless the Boost risk
-  above happens.
+- Changing the minimum Boost or libpq versions, unless the Boost risk above
+  happens.

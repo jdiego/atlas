@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.30)
 
 # The installed-package contract (SPEC-0002): a program that knows Atlas only
 # through find_package. It compiles every installed public header and runs the

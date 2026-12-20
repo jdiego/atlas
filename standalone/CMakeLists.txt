@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25...4.2)
+cmake_minimum_required(VERSION 3.30...4.2)
 
 project(Standalone LANGUAGES CXX)
 

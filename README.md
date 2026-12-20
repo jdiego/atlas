@@ -18,7 +18,7 @@ The runtime API is asynchronous and returns `std::expected` inside Boost.Asio aw
 
 ## Requirements
 
-- CMake 3.25 or newer;
+- CMake 3.30 or newer (4.3 or newer with Apple Clang);
 - a C++26 compiler (GCC 16, Clang 21 or Apple Clang 21, or newer);
 - Boost.Asio headers;
 - PostgreSQL `libpq` 18 or newer, discoverable through `pkg-config`.
