@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this project is
 
-Atlas is an async C++23 client library for PostgreSQL built on Boost.Asio and libpq. It exposes three layers: a thin synchronous RAII wrapper over libpq (`atlas::pg`), an async Boost.Asio coroutine layer (`atlas::async`), and a compile-time schema/query DSL (`atlas::schema`, `atlas::query`).
+Atlas is an async C++26 client library for PostgreSQL built on Boost.Asio and libpq. It exposes three layers: a thin synchronous RAII wrapper over libpq (`atlas::pg`), an async Boost.Asio coroutine layer (`atlas::async`), and a compile-time schema/query DSL (`atlas::schema`, `atlas::query`).
 
 ## Build
 
-Requires: CMake ≥ 3.25, a C++23 compiler (GCC 13 / Clang 16+), Boost (headers + Asio), libpq, and pkg-config. CPM fetches remaining deps on first configure.
+Requires: CMake ≥ 3.25, a C++26 compiler (GCC 16 / Clang 21 / Apple Clang 21+), Boost (headers + Asio), libpq, and pkg-config. CPM fetches remaining deps on first configure.
 
 ```bash
 # Configure + build + test (development)

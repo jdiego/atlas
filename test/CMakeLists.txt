@@ -124,6 +124,16 @@ if(NOT TEST_USE_INSTALLED_VERSION)
             -P ${CMAKE_CURRENT_LIST_DIR}/cmake/run_installed_consumer.cmake
     )
     add_test(
+        NAME atlas_configure_rejects_old_compiler
+        COMMAND
+            ${CMAKE_COMMAND}
+            -DATLAS_SOURCE_DIR=${CMAKE_CURRENT_LIST_DIR}/..
+            -DATLAS_PROBE_BINARY_DIR=${CMAKE_BINARY_DIR}/package-contract/baseline-probe
+            -DATLAS_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+            -DATLAS_GENERATOR=${CMAKE_GENERATOR}
+            -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_configure_baseline.cmake
+    )
+    add_test(
         NAME atlas_installed_consumer_rejects_invalid_jobs
         COMMAND
             ${CMAKE_COMMAND}

@@ -44,6 +44,7 @@ endif()
 # Setup project
 # ##############################################################################
 include(cmake/StandardSettings.cmake)
+include(cmake/CompilerBaseline.cmake)
 include(cmake/Utils.cmake)
 include(cmake/CompilerWarnings.cmake)
 
