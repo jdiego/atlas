@@ -4,7 +4,7 @@
 **Date:** 2026-09-09
 **Areas:** data-mapper
 **Components:** include/atlas/runtime, include/atlas/schema, include/atlas/postgres
-**Related:** SPEC-0005
+**Related:** SPEC-0005, SPEC-0006
 **Supersedes:** None
 **Tracking:** jdiego/atlas#17
 
