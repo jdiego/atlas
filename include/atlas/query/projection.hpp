@@ -9,6 +9,7 @@
 #include "atlas/query/aggregate.hpp"
 #include "atlas/query/comparison.hpp"
 #include "atlas/query/expr.hpp"
+#include "atlas/query/predicate.hpp"
 #include "atlas/query/select.hpp"
 #include "atlas/schema/type_traits.hpp"
 
@@ -17,6 +18,7 @@
 #include <optional>
 #include <tuple>
 #include <type_traits>
+#include <variant>
 
 namespace atlas::detail {
 
@@ -163,5 +165,65 @@ struct mixes_aggregates<std::tuple<Expressions...>>
 // PostgreSQL accepts only with GROUP BY.
 template <typename Selected>
 inline constexpr bool mixes_aggregates_v = mixes_aggregates<Selected>::value;
+
+// ---------------------------------------------------------------------------
+// returns_compared_columns
+// ---------------------------------------------------------------------------
+
+// Whether an expression returns a column as it is. An aggregate does not: SUM of
+// a smallint and of an integer are both bigint, so its type would not show that
+// the column's changed.
+template <typename Expression, typename Column>
+[[nodiscard]] constexpr auto returns_column(const Expression &expression, const Column &column) -> bool {
+    if constexpr (is_all_columns_v<Expression>) {
+        return std::same_as<typename Expression::source_type, typename Column::source_type>;
+    } else if constexpr (std::same_as<Expression, Column>) {
+        return expression.ptr == column.ptr;
+    } else {
+        return false;
+    }
+}
+
+template <typename Selected, typename Predicate>
+[[nodiscard]] constexpr auto returns_columns_of(const Selected &selected, const Predicate &predicate) -> bool {
+    static_assert(is_predicate<Predicate>, "returns_columns_of: unsupported predicate type");
+
+    const auto returned = [&selected](const auto &column) {
+        return std::apply([&column](const auto &...expressions) { return (returns_column(expressions, column) || ...); },
+                          selected);
+    };
+
+    if constexpr (is_comparison_predicate<Predicate>) {
+        // Comparing two columns sends no parameter.
+        return is_column_ref<decltype(predicate.rhs)> || returned(predicate.lhs);
+    } else if constexpr (is_null_check<Predicate>) {
+        return true;
+    } else if constexpr (is_in_predicate<Predicate>) {
+        return returned(predicate.col);
+    } else if constexpr (is_binary_logical_predicate<Predicate>) {
+        return returns_columns_of(selected, predicate.lhs) && returns_columns_of(selected, predicate.rhs);
+    } else if constexpr (is_not_predicate<Predicate>) {
+        return returns_columns_of(selected, predicate.inner);
+    } else {
+        static_assert(always_false<Predicate>, "returns_columns_of: unhandled predicate type");
+    }
+}
+
+// Whether a query returns every column that a parameter is compared with. Only
+// then may its statement be prepared and kept: when such a column changes type,
+// so does the result, and PostgreSQL rejects the statement. Otherwise it would
+// convert the value to the old type without an error. LIMIT and OFFSET are not
+// compared with a column.
+template <typename Query>
+[[nodiscard]] auto returns_compared_columns(const Query &query) -> bool {
+    static_assert(std::tuple_size_v<decltype(Query::joins)> == 0,
+                  "returns_compared_columns() does not look at the parameters of ON predicates");
+
+    if constexpr (std::same_as<decltype(Query::where_pred), std::monostate>) {
+        return true;
+    } else {
+        return returns_columns_of(query.selected, query.where_pred);
+    }
+}
 
 } // namespace atlas::detail

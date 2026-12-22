@@ -17,6 +17,7 @@ struct Score {
     std::int64_t id{};
     std::string name{};
     std::int16_t level{};
+    std::int16_t grade{}; // the same type as level, so only the member tells them apart
     float ratio{};
     double weight{};
     bool active{};
@@ -108,5 +109,29 @@ ut::suite<"query/projection"> query_projection_suite = [] {
         static_assert(mixes<decltype(atlas::select(atlas::count(), &Score::id))>);
         static_assert(mixes<decltype(atlas::select(&Score::id, atlas::count()))>);
         expect(true);
+    };
+
+    "a query is reusable when it returns what it compares"_test = [] {
+        using atlas::col;
+        const auto reusable = [](const auto &query) { return atlas::detail::returns_compared_columns(query); };
+
+        expect(reusable(atlas::select(&Score::name)));
+        expect(reusable(atlas::select(&Score::name).limit(1).offset(2)));
+        expect(reusable(atlas::select(&Score::level).where(col(&Score::level) == 1)));
+        expect(!reusable(atlas::select(&Score::grade).where(col(&Score::level) == 1)));
+        expect(reusable(atlas::select(&Score::level, &Score::grade)
+                            .where(col(&Score::level) == 1 && col(&Score::grade) == 2)));
+        expect(!reusable(atlas::select(&Score::level).where(col(&Score::level) == 1 || !(col(&Score::name) == "x"))));
+        expect(!reusable(atlas::select(&Score::name).where(col(&Score::level).in({1, 2}))));
+        expect(!reusable(atlas::select(&Score::id).where(col(&Score::name).like("a%"))));
+        expect(reusable(atlas::select(&Score::name).where(col(&Score::rank).is_null())));
+        expect(reusable(atlas::select(&Score::name).where(col(&Score::level) == col(&Score::grade))));
+        expect(!reusable(atlas::select(atlas::count()).where(col(&Score::level) == 1)));
+        expect(!reusable(atlas::select(atlas::max(&Score::level)).where(col(&Score::level) == 1)));
+        expect(reusable(atlas::select(atlas::all<Score>()).where(col(&Score::level) == 1)));
+
+        // Another instance of the same table is another column.
+        expect(!reusable(atlas::select(&Score::level).where(col<rival>(&Score::level) == 1)));
+        expect(!reusable(atlas::select(atlas::all<Score>()).where(col<rival>(&Score::level) == 1)));
     };
 };
