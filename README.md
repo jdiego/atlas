@@ -213,7 +213,7 @@ The table comes from the columns. `count()` names none, so on its own it needs `
 | `sum(column)` | `std::optional` of `std::int64_t`, `float`, or `double`, for an integer, `float`, or `double` column |
 | `avg(column)` | `std::optional<double>` |
 
-`min`, `max`, `sum`, and `avg` are empty when no row matches or every value is NULL. `count(column)` skips NULLs, and `count()` counts every row; both are zero when no row matches. `sum` and `avg` require a numeric column, and a sum that does not fit `std::int64_t` returns `pg::errc::decoding_failure`. Totals cover the whole filtered result, so selecting an aggregate together with a plain column does not compile.
+`min`, `max`, `sum`, and `avg` are empty when no row matches or every value is NULL. `count(column)` skips NULLs, and `count()` counts every row; both are zero when no row matches. `sum` and `avg` require a numeric column, and a sum that does not fit `std::int64_t` returns `pg::errc::decoding_failure`. `min` and `max` need a column type that PostgreSQL can compare that way: `bool`, for example, compiles but the server rejects it. Totals cover the whole filtered result, so selecting an aggregate together with a plain column does not compile, and the server rejects `order_by()` on them.
 
 `first()` keeps a missing row apart from a NULL value: on a nullable column it returns `std::optional<std::optional<T>>`, whose outer level is empty when no row matches.
 
@@ -260,7 +260,7 @@ PostgreSQL fixes the types of a statement when it prepares it, so a schema chang
 
 `update<Entity>()` and `remove<Entity>()` without arguments are not kept. They return no columns, so PostgreSQL could not detect that a kept one is out of date, and might round or shift the values it writes.
 
-A `select()` whose filter compares a value with a column it does not return is not kept either, for the same reason: `select(&User::name).where(atlas::col(&User::age) > 18)` is parsed on every call, and also returning `&User::age` lets it be kept. An aggregate over a column does not count as returning it.
+A `select()` whose filter compares a value with a column it does not return is not kept either, for the same reason: `select(&app::User::name).where(atlas::col(&app::User::active) == true)` is parsed on every call, and also returning `&app::User::active` lets it be kept. An aggregate over a column does not count as returning it.
 
 `execute()` with your own SQL does not use the cache. `execute_prepared()` does, and takes the same arguments. Return the columns that its parameters are written to or compared with, so that PostgreSQL can detect a change of their types.
 
