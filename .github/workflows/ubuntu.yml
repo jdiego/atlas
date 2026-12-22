@@ -19,7 +19,7 @@ jobs:
 
     # Without a server every async integration suite runs zero tests, so the
     # layer that talks to PostgreSQL would go entirely unexercised in CI.
-    services:
+    services: &postgres-service
       postgres:
         image: postgres:18
         env:
@@ -35,14 +35,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v4
 
-      - uses: actions/cache@v4
+      - &cpm-cache
+        uses: actions/cache@v4
         with:
           path: "**/cpm_modules"
           key: ${{ github.workflow }}-cpm-modules-${{ hashFiles('**/CMakeLists.txt', '**/*.cmake') }}
 
-      - name: Install Dependencies
+      - &install-dependencies
+        name: Install Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y ca-certificates postgresql-common gcc-16 g++-16
@@ -59,7 +62,6 @@ jobs:
             -DCMAKE_INSTALL_PREFIX=$INSTALL_LOCATION \
             -D${PROJECT_NAME}_ENABLE_TESTING=ON \
             -D${PROJECT_NAME}_ENABLE_STANDALONE=ON \
-            -D${PROJECT_NAME}_ENABLE_CODE_COVERAGE=ON \
             -D${PROJECT_NAME}_CONSUMER_BUILD_JOBS=4
 
       - name: Build
@@ -73,8 +75,45 @@ jobs:
       - name: Install
         run: cmake --build build --target install --config $BUILD_TYPE
 
+  # Separate from `build` because coverage needs -O0, and `build` must test
+  # optimised code.
+  coverage:
+    runs-on: ubuntu-26.04
+    services: *postgres-service
+
+    steps:
+      - *checkout
+      - *cpm-cache
+      - *install-dependencies
+
+      - name: Configure
+        run: |
+          cmake --preset coverage \
+            -DCMAKE_C_COMPILER=gcc-16 \
+            -DCMAKE_CXX_COMPILER=g++-16
+
+      - name: Build
+        run: cmake --build --preset coverage --target atlas_test_suite -j$(nproc)
+
+      # The packaging tests run in `build`; they add no coverage of the library.
+      - name: Test
+        env:
+          ATLAS_TEST_CONNINFO: "host=127.0.0.1 port=5432 user=atlas password=atlas dbname=atlas_test"
+        run: ctest --preset coverage -R '^atlas_test_suite$' --no-tests=error
+
+      # gcov must match the compiler, so Codecov's own search (default gcov) is
+      # not used.
+      - name: Report
+        run: |
+          pipx run --spec gcovr==8.9 gcovr --root . --gcov-executable gcov-16 \
+            --filter 'include/' --filter 'src/' --merge-lines \
+            --xml coverage.xml --markdown-summary "$GITHUB_STEP_SUMMARY" --print-summary \
+            build/coverage
+
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v4
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.xml
+          disable_search: true
           fail_ci_if_error: false
