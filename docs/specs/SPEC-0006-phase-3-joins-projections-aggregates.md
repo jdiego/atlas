@@ -107,8 +107,9 @@ predicate on another entity already fails in Phase 2.
 - When every selected expression comes from one entity, that entity is the FROM
   entity and `.from<>()` is not needed.
 - `select<E1, E2, …>()` takes `E1` as the FROM entity.
-- Otherwise `.from<Entity>()` is required, before any join. A query that reads
-  several entities without it does not compile, and the message points to
+- Otherwise `.from<Entity>()` is required, before any join. That covers a query
+  that reads several entities, and one that names none, such as
+  `select(count())`. Without it neither compiles, and the message points to
   `.from<>()`.
 - Joining the FROM entity again needs a `table_instance` tag, as self-joins do
   today.
@@ -130,13 +131,15 @@ and two sources with the same `Tag::alias` do not compile.
 | A column of an entity brought in by `left_join` | `std::optional<T>`; a column that is already `std::optional<T>` stays so |
 | `all<E>()`, or `E` in `select<E1, E2, …>()` | `E`; `std::optional<E>` when `E` comes from `left_join` |
 | `count()`, `count(col)` | `std::int64_t` |
-| `min(col)`, `max(col)` | `std::optional<T>` |
+| `min(col)`, `max(col)` | `std::optional<T>`; a column that is already `std::optional<T>` stays so |
 | `sum(col)` on an integer column | `std::optional<std::int64_t>` |
 | `sum(col)` on `float` or `double` | `std::optional<float>` or `std::optional<double>` |
 | `avg(col)` on a numeric column | `std::optional<double>` |
 
 `min`, `max`, `sum` and `avg` are optional because PostgreSQL returns NULL when
-no row matches. `sum` and `avg` on a non-numeric column do not compile.
+no row matches. For `min` and `max` of a nullable column it returns the same NULL
+when every value is NULL, so a nested optional would tell nothing more. `sum` and
+`avg` on a non-numeric column do not compile.
 
 PostgreSQL returns `numeric` for `SUM(bigint)` and for `AVG` of an integer
 column. Its text form is read with the existing integer and floating-point
@@ -224,7 +227,10 @@ compared with, so that a column whose type changes makes PostgreSQL reject the
 cached statement instead of converting a value. Phase 3 keeps the rule: a query
 uses the cache when every column or aggregate that a parameter is compared with,
 in `where()`, an `ON` predicate or `having()`, also appears among its results.
-Otherwise it runs unprepared, as targeted statements do. The decision is made
+Otherwise it runs unprepared, as targeted statements do. Returning an aggregate
+over a column does not count as returning the column: `SUM` of a `smallint` and of
+an `integer` are both `bigint`, so the result would not show that the column
+changed type. The decision is made
 while the query is rendered, by comparing member pointers, because the query's
 type does not say which column of an entity a `col(...)` names. `LIMIT` and
 `OFFSET` are not compared with a column and do not count.
@@ -234,8 +240,9 @@ type does not say which column of an entity a `col(...)` names. `LIMIT` and
 Each step is a separate pull request that leaves `main` usable.
 
 1. Expressions over one entity: `select(e...)` with tuples and single values, the
-   aggregate result types, and totals over a whole table.
-2. Joins: the sources rules, distinct aliases, `.from<>()`,
+   aggregate result types, totals over a whole table, and `.from<>()` for a query
+   whose expressions name no single entity.
+2. Joins: the sources rules, distinct aliases, `.from<>()` with joins,
    `select<E1, E2, …>()`, `all<E>()` in an expression list, left-joined
    optionals, and `decode_row` from a column offset.
 3. Grouping: `group_by()`, `having()`, aggregate comparisons and ordering, and

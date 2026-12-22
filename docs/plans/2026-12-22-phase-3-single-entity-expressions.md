@@ -10,13 +10,14 @@
 
 **Spec:** `docs/specs/SPEC-0006-phase-3-joins-projections-aggregates.md`, delivery step 1. Joins, `select<E1, E2, …>()`, grouping and views belong to later plans.
 
-## Open questions on the spec
+## Decisions recorded in the spec
 
-SPEC-0006 does not settle these three. The tasks below are written for the proposed answers; **do not start until the user has confirmed them**, and change the tasks named if an answer differs.
+Planning raised three questions that SPEC-0006 did not settle. They were decided on 2026-12-22, and the spec now holds the answers:
 
-1. **Proposed: a minimal `.from<Entity>()` moves from step 2 to step 1** (Task 3). `count()` names no entity, so `db.select(atlas::count())` cannot know its table, yet the spec puts whole-table totals in this step. A query whose expressions do not name exactly one source offers only `.from<Entity>()`, and any other call on it fails to compile with a message that says so. Step 2 extends it with joins. Task 3 amends the spec's delivery list. The alternative is to leave `count()` on its own to step 2 and offer only `count(column)` now.
-2. **Proposed: `min` and `max` of a nullable column are `std::optional<T>`, not a nested optional** (Task 1). Both "no rows" and "only NULLs" are NULL in PostgreSQL.
-3. **Proposed: an aggregate over a column does not count as returning that column** for the cache rule (Task 2). `SUM(smallint)` and `SUM(integer)` are both `bigint`, so the result would not reveal that the column changed type.
+1. **A minimal `.from<Entity>()` belongs to step 1** (Task 3), because `count()` names no entity. A query whose expressions do not name exactly one source offers only `.from<Entity>()`, and any other call on it fails to compile with a message that says so. Step 2 extends it with joins.
+2. **`min` and `max` of a nullable column are `std::optional<T>`,** not a nested optional (Task 1).
+3. **An aggregate over a column does not count as returning that column** for the cache rule (Task 2).
+
 ## Decisions this plan makes
 
 1. **The aggregate-with-column check runs in `all()`, `first()` and `one()`,** not in `select(...)`, so that step 3 can add `group_by()` between them.
@@ -203,7 +204,7 @@ git commit -m "feat: decide statement reuse from the selected columns"
 - Modify: `include/atlas/runtime/select.hpp`, `include/atlas/runtime/session.hpp`
 - Modify: `test/src/runtime/test_select.cpp` (`recording_owner::run` takes the reuse argument)
 - Modify: `test/cmake/invalid-query/execute.cpp`, `test/cmake/check_invalid_queries.cmake`
-- Modify: `README.md`, `docs/specs/SPEC-0006-phase-3-joins-projections-aggregates.md`
+- Modify: `README.md`
 - Test: `test/src/runtime/test_projection.cpp`
 
 **Interfaces:**
@@ -265,9 +266,8 @@ Expected: PASS for both. The Phase 2 select tests pass with no change except `re
 | `"a bool column fills a vector"` | `select(&Score::active).order_by(&Score::id).all()` equals `std::vector<bool>{true, false, true}` |
 | `"an unmapped member leaves the session usable"` | Selecting it alone and inside `max` gives `errc::mapping_failure`; the next query succeeds |
 
-- [ ] **Step 7: Update the documents**
+- [ ] **Step 7: Update the README**
   - `README.md`, "Queries": a subsection `### Selecting columns and totals` with one tuple example, one `count()` with `.from<>()`, the result-type table for step 1's expressions, the no-row-or-NULL distinction, and the decoding failure on overflow. "Prepared statements": say that a query filtering on a column it does not return is not prepared, and why. Lines 5 and 376: sessions now also run projections and totals over one entity.
-  - `SPEC-0006`, "Delivery": step 1 becomes "…, totals over a whole table, and `.from<>()` for a query whose expressions name no single entity"; step 2 says "`.from<>()` with joins". No metadata changes, so `docs/specs/index.md` stays as it is.
 
 - [ ] **Step 8: Run everything once**
 
@@ -277,7 +277,7 @@ Expected: `100% tests passed`, with the integration suites running rather than s
 - [ ] **Step 9: Commit and clean up**
 
 ```bash
-git add include test README.md docs/specs
+git add include test README.md
 git commit -m "feat: select columns and totals of one entity"
 /opt/homebrew/opt/postgresql@18/bin/dropdb -h localhost test_atlas_p3
 ```
