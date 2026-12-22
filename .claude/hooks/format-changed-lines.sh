@@ -13,8 +13,17 @@ case "$file" in
 esac
 [[ -f "$file" ]] || exit 0
 
-# The file's own checkout, which may be a worktree. Skip files outside a repo.
-root=$(git -C "$(dirname "$file")" rev-parse --show-toplevel 2>/dev/null) || exit 0
+# Only this repository and its worktrees. The index and diff commands below obey
+# the git config of the checkout they run in, and another repository's config can
+# name programs to execute.
+common_dir() {
+    git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null
+}
+project_git=$(common_dir "$(dirname "${BASH_SOURCE[0]}")") || exit 1
+file_git=$(common_dir "$(dirname "$file")") || exit 0
+[[ "$file_git" == "$project_git" ]] || exit 0
+
+root=$(git -C "$(dirname "$file")" rev-parse --show-toplevel) || exit 1
 [[ -f "$root/.clang-format" ]] || exit 0
 cd "$root" || exit 1
 
