@@ -4,7 +4,7 @@
 **Date:** 2026-12-15
 **Areas:** data-mapper, queries, async-runtime
 **Components:** include/atlas/runtime, include/atlas/query, src/async
-**Related:** SPEC-0001, SPEC-0003, SPEC-0004
+**Related:** SPEC-0001, SPEC-0003, SPEC-0004, SPEC-0006, SPEC-0007
 **Supersedes:** None
 **Tracking:** jdiego/atlas#18
 

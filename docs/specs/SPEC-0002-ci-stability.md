@@ -4,7 +4,7 @@
 **Date:** 2026-07-28
 **Areas:** ci
 **Components:** test/cmake, .github/workflows
-**Related:** SPEC-0003
+**Related:** SPEC-0003, SPEC-0008
 **Supersedes:** None
 **Tracking:** jdiego/atlas#15
 

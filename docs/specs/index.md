@@ -9,3 +9,6 @@
 | [SPEC-0003](SPEC-0003-runtime-correctness-and-recovery.md) | Runtime Correctness and Recovery | Delivered | async-runtime | src/async, include/atlas/async, include/atlas/pg | [#16](https://github.com/jdiego/atlas/issues/16) |
 | [SPEC-0004](SPEC-0004-phase-1-data-mapper.md) | Phase 1 Data Mapper | Delivered | data-mapper | include/atlas/runtime, include/atlas/schema, include/atlas/postgres | [#17](https://github.com/jdiego/atlas/issues/17) |
 | [SPEC-0005](SPEC-0005-phase-2-typed-queries.md) | Phase 2 Typed Queries | Delivered | data-mapper, queries, async-runtime | include/atlas/runtime, include/atlas/query, src/async | [#18](https://github.com/jdiego/atlas/issues/18) |
+| [SPEC-0006](SPEC-0006-phase-3-joins-projections-aggregates.md) | Phase 3 Joins, Projections and Aggregates | Approved | data-mapper, queries | include/atlas/runtime, include/atlas/query, include/atlas/postgres | None |
+| [SPEC-0007](SPEC-0007-array-parameters-for-in.md) | Array Parameters for in() | Approved | queries | include/atlas/query, include/atlas/postgres | None |
+| [SPEC-0008](SPEC-0008-cpp26-baseline.md) | C++26 Baseline | Approved | build, ci | CMakeLists.txt, cmake, test, standalone, benchmark, Makefile, .github/workflows, README.md, CLAUDE.md | None |

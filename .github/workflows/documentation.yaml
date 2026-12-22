@@ -11,7 +11,7 @@ env:
 jobs:
   build:
     name: Build and publish documentation
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     steps:
       - uses: actions/checkout@v4
@@ -21,17 +21,17 @@ jobs:
           path: "**/cpm_modules"
           key: ${{ github.workflow }}-cpm-modules-${{ hashFiles('**/CMakeLists.txt', '**/*.cmake') }}
 
-      - name: Install GCC 14 and Doxygen
+      - name: Install GCC 16 and Doxygen
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-14 g++-14 doxygen graphviz
+          sudo apt-get install -y gcc-16 g++-16 doxygen graphviz
 
       - name: Configure
         run: |
           cmake -B build \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=gcc-14 \
-            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER=gcc-16 \
+            -DCMAKE_CXX_COMPILER=g++-16 \
             -DATLAS_ENABLE_DOXYGEN=ON \
             -DATLAS_ENABLE_TESTING=OFF \
             -DATLAS_ENABLE_STANDALONE=OFF

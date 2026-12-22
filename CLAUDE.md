@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Atlas is an async C++23 client library for PostgreSQL, built on Boost.Asio and libpq.
+Atlas is an async C++26 client library for PostgreSQL, built on Boost.Asio and libpq.
 
 ## Build and test
 
@@ -18,8 +18,9 @@ ctest --preset dev                                              # everything; bu
 - Run the tests for what you changed once, and the full `ctest` once at the end. Don't rerun passing tests or run benchmarks unless asked. For hard-to-reproduce bugs and concurrency changes, check as much as you need.
 
 CI is stricter than a local macOS build:
-- Ubuntu uses GCC 14 and Boost 1.83; macOS uses Homebrew's newer Boost. Boost 1.83 mishandles cancellation inside a nested `co_spawn(..., use_awaitable)`: the exception escapes `io_context::run()` and the parent never resumes. Don't rely on cancellation crossing that boundary, even if it passes on macOS.
-- libpq 18 or newer is required to configure.
+- Ubuntu uses GCC 16 and Boost 1.83; macOS uses Homebrew's newer Boost. Boost 1.83 mishandles cancellation inside a nested `co_spawn(..., use_awaitable)`: the exception escapes `io_context::run()` and the parent never resumes. Don't rely on cancellation crossing that boundary, even if it passes on macOS.
+- Configuring needs GCC 16, Clang 21 or Apple Clang 21, CMake 3.30 (4.3 with Apple Clang) and libpq 18, or newer. `cmake/CompilerBaseline.cmake` rejects compilers without C++26 structured binding packs.
+- Homebrew does not put libpq on pkg-config's search path. If `libpq>=18` is not found, set `PKG_CONFIG_PATH=/opt/homebrew/opt/postgresql@18/lib/postgresql/pkgconfig` for both `cmake` and `ctest`.
 
 ## Formatting
 

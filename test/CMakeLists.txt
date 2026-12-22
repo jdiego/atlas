@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25...4.2)
+cmake_minimum_required(VERSION 3.30...4.2)
 
 set(MODULE_NAME atlas)
 set(TEST_SUITE atlas_test_suite)
@@ -53,7 +53,7 @@ target_include_directories(${TEST_SUITE} PRIVATE ${ut_SOURCE_DIR}/include ${CMAK
 target_link_libraries(${TEST_SUITE} PRIVATE Boost::ut ${MODULE_NAME}::${MODULE_NAME} PkgConfig::ATLAS_LIBPQ)
 
 
-target_compile_features(${TEST_SUITE} PRIVATE cxx_std_23)
+target_compile_features(${TEST_SUITE} PRIVATE cxx_std_26)
 
 # Disable Boost.UT C++20 modules (CI compilers may enable modules automatically)
 target_compile_definitions(${TEST_SUITE} PRIVATE BOOST_UT_DISABLE_MODULE)
@@ -124,6 +124,16 @@ if(NOT TEST_USE_INSTALLED_VERSION)
             -P ${CMAKE_CURRENT_LIST_DIR}/cmake/run_installed_consumer.cmake
     )
     add_test(
+        NAME atlas_configure_rejects_old_compiler
+        COMMAND
+            ${CMAKE_COMMAND}
+            -DATLAS_SOURCE_DIR=${CMAKE_CURRENT_LIST_DIR}/..
+            -DATLAS_PROBE_BINARY_DIR=${CMAKE_BINARY_DIR}/package-contract/baseline-probe
+            -DATLAS_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+            -DATLAS_GENERATOR=${CMAKE_GENERATOR}
+            -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_configure_baseline.cmake
+    )
+    add_test(
         NAME atlas_installed_consumer_rejects_invalid_jobs
         COMMAND
             ${CMAKE_COMMAND}
@@ -147,6 +157,15 @@ if(NOT TEST_USE_INSTALLED_VERSION)
                 -DATLAS_INCLUDE_DIR=${CMAKE_CURRENT_LIST_DIR}/../include
                 "-DATLAS_DEPENDENCY_DIRS=$<JOIN:$<TARGET_PROPERTY:${TEST_SUITE},INCLUDE_DIRECTORIES>,|>"
                 -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_invalid_queries.cmake
+        )
+        add_test(
+            NAME atlas_requires_cpp26
+            COMMAND
+                ${CMAKE_COMMAND}
+                -DATLAS_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+                -DATLAS_INCLUDE_DIR=${CMAKE_CURRENT_LIST_DIR}/../include
+                "-DATLAS_DEPENDENCY_DIRS=$<JOIN:$<TARGET_PROPERTY:${TEST_SUITE},INCLUDE_DIRECTORIES>,|>"
+                -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_cpp26_baseline.cmake
         )
     endif()
     set_tests_properties(

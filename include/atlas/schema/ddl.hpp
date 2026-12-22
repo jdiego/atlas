@@ -44,13 +44,18 @@ namespace atlas {
 namespace detail {
 
 // Format a default value for SQL output.
-// Numeric types use std::to_string; std::string gets single-quoted.
+// Integers use std::to_string; std::string gets single-quoted. Floating-point
+// values keep the fixed six-decimal form that std::to_string gave before C++26,
+// which changed it to the shortest form; std::format gives the same text on
+// every standard library.
 template<typename T>
 std::string format_default(const T& v) {
     if constexpr (std::is_same_v<T, std::string>) {
         return std::string("'") + v + "'";
     } else if constexpr (std::is_same_v<T, bool>) {
         return v ? "TRUE" : "FALSE";
+    } else if constexpr (std::is_floating_point_v<T>) {
+        return std::format("{:f}", v);
     } else {
         return std::to_string(v);
     }
