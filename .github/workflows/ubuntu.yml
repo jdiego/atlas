@@ -102,11 +102,13 @@ jobs:
         run: ctest --preset coverage -R '^atlas_test_suite$' --no-tests=error
 
       # gcov must match the compiler, so Codecov's own search (default gcov) is
-      # not used.
+      # not used. gcov can give coroutines negative call counts (GCC bug 68080);
+      # they are reported as warnings instead of failing the job.
       - name: Report
         run: |
           pipx run --spec gcovr==8.9 gcovr --root . --gcov-executable gcov-16 \
             --filter 'include/' --filter 'src/' --merge-lines \
+            --gcov-ignore-parse-errors negative_hits.warn_once_per_file \
             --xml coverage.xml --markdown-summary "$GITHUB_STEP_SUMMARY" --print-summary \
             build/coverage
 
