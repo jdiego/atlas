@@ -178,7 +178,7 @@ endif()
 # ######################################################################################################################
 # Setup code coverage if enabled
 # ######################################################################################################################
-if((${MODULE_NAME}_ENABLE_CODE_COVERAGE OR ENABLE_CODE_COVERAGE) AND TARGET ${MODULE_NAME})
+if((ATLAS_ENABLE_CODE_COVERAGE OR ENABLE_CODE_COVERAGE) AND TARGET ${MODULE_NAME})
     get_target_property(module_target_type ${MODULE_NAME} TYPE)
     set(module_compile_scope PUBLIC)
     if(module_target_type STREQUAL "INTERFACE_LIBRARY")
