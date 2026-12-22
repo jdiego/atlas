@@ -1,12 +1,12 @@
 # SPEC-0008 — C++26 Baseline
 
-**Status:** Approved
+**Status:** Delivered
 **Date:** 2026-12-20
 **Areas:** build, ci
 **Components:** CMakeLists.txt, cmake, test, standalone, benchmark, Makefile, .github/workflows, README.md, CLAUDE.md
 **Related:** SPEC-0002, SPEC-0006
 **Supersedes:** None
-**Tracking:** None
+**Tracking:** jdiego/atlas#31
 
 ---
 
