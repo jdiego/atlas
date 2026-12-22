@@ -23,6 +23,9 @@ expect_rejected(floating_assignment_to_integer "an integer column does not accep
 expect_rejected(assignment_from_another_entity "set() can only read columns of the entity it updates")
 expect_rejected(character_for_integer "a numeric column does not accept a character")
 expect_rejected(text_as_integer_list "comparable_with")
+expect_rejected(sum_of_text "sum() and avg() require a numeric column")
+expect_rejected(average_of_flag "sum() and avg() require a numeric column")
+expect_rejected(sum_of_optional_text "sum() and avg() require a numeric column")
 
 set(ATLAS_CASES_SOURCE "${CMAKE_CURRENT_LIST_DIR}/invalid-query/execute.cpp")
 

@@ -5,6 +5,7 @@
 #include "atlas/query/aggregate.hpp"
 #include "atlas/query/insert.hpp"
 #include "atlas/query/join.hpp"
+#include "atlas/query/projection.hpp"
 #include "atlas/query/remove.hpp"
 #include "atlas/query/select.hpp"
 #include "atlas/query/update.hpp"

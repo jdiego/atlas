@@ -30,6 +30,9 @@
 #define assignment_from_another_entity 17
 #define character_for_integer 18
 #define text_as_integer_list 19
+#define sum_of_text 20
+#define average_of_flag 21
+#define sum_of_optional_text 22
 
 namespace fixture {
 
@@ -99,6 +102,12 @@ constexpr auto atlas_mapping(Post *) {
     return atlas::select_all<User>().where(atlas::col(&User::age) == '7').to_command(schema);
 #elif ATLAS_CASE == text_as_integer_list
     return atlas::select_all<User>().where(atlas::col(&User::age).in("123")).to_command(schema);
+#elif ATLAS_CASE == sum_of_text
+    return atlas::select(atlas::sum(&User::name)).from<User>().to_command(schema);
+#elif ATLAS_CASE == average_of_flag
+    return atlas::select(atlas::avg(&User::active)).from<User>().to_command(schema);
+#elif ATLAS_CASE == sum_of_optional_text
+    return atlas::select(atlas::sum(atlas::col(&User::email))).from<User>().to_command(schema);
 #endif
 }
 
