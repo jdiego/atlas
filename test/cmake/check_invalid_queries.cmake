@@ -23,6 +23,9 @@ expect_rejected(floating_assignment_to_integer "an integer column does not accep
 expect_rejected(assignment_from_another_entity "set() can only read columns of the entity it updates")
 expect_rejected(character_for_integer "a numeric column does not accept a character")
 expect_rejected(text_as_integer_list "comparable_with")
+expect_rejected(sum_of_text "sum() and avg() require a numeric column")
+expect_rejected(average_of_flag "sum() and avg() require a numeric column")
+expect_rejected(sum_of_optional_text "sum() and avg() require a numeric column")
 
 set(ATLAS_CASES_SOURCE "${CMAKE_CURRENT_LIST_DIR}/invalid-query/execute.cpp")
 
@@ -33,5 +36,11 @@ expect_rejected(where_after_all_rows "where() and all_rows() exclude each other"
 expect_rejected(all_rows_after_where "where() and all_rows() exclude each other")
 expect_rejected(update_without_set "requires at least one .set() call")
 expect_rejected(filter_on_another_entity "Entity is not registered in this storage")
+expect_rejected(count_without_from "name the FROM entity with .from<Entity>()")
+expect_rejected(several_entities_without_from "name the FROM entity with .from<Entity>()")
+expect_rejected(aggregate_with_column "cannot select both an aggregate and a plain column")
+expect_rejected(aggregate_in_where "is_predicate")
+expect_rejected(expression_of_another_entity "Entity is not registered in this storage")
+expect_rejected(entity_in_a_list "all<Entity>() on its own")
 
 report_cases()

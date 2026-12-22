@@ -9,8 +9,11 @@
 //
 // count_star_expr is the only node with no ColRef; it represents COUNT(*).
 
+#include <concepts>
 #include <type_traits>
 
+#include "atlas/detail/type_utils.hpp"
+#include "atlas/query/comparison.hpp"
 #include "atlas/query/expr.hpp"
 
 namespace atlas {
@@ -65,6 +68,12 @@ template <typename C>
 struct is_aggregate_impl<max_expr<C>> : std::true_type {};
 template <>
 struct is_aggregate_impl<count_star_expr> : std::true_type {};
+
+// The C++ types of the columns sum() and avg() accept, nullable or not.
+template <typename Column>
+concept numeric_column = range_checkable_integer<comparison_type_t<Column>> ||
+                         std::same_as<comparison_type_t<Column>, float> ||
+                         std::same_as<comparison_type_t<Column>, double>;
 
 } // namespace detail
 
@@ -127,6 +136,7 @@ constexpr auto sum(T Entity::*col) -> sum_expr<column_ref<Entity, T>> {
      * What this function does:
      *   Wraps a column in a sum_expr, emitting "SUM(tbl.col)".
      */
+    static_assert(detail::numeric_column<T>, "sum() and avg() require a numeric column");
     return sum_expr<column_ref<Entity, T>>{column_ref<Entity, T>{col}};
 }
 
@@ -141,6 +151,7 @@ constexpr auto avg(T Entity::*col) -> avg_expr<column_ref<Entity, T>> {
      * What this function does:
      *   Wraps a column in an avg_expr, emitting "AVG(tbl.col)".
      */
+    static_assert(detail::numeric_column<T>, "sum() and avg() require a numeric column");
     return avg_expr<column_ref<Entity, T>>{column_ref<Entity, T>{col}};
 }
 
@@ -188,11 +199,13 @@ constexpr auto count(column_ref<E, T, Tag> c) -> count_expr<column_ref<E, T, Tag
 
 template <typename E, typename T, typename Tag>
 constexpr auto sum(column_ref<E, T, Tag> c) -> sum_expr<column_ref<E, T, Tag>> {
+    static_assert(detail::numeric_column<T>, "sum() and avg() require a numeric column");
     return {c};
 }
 
 template <typename E, typename T, typename Tag>
 constexpr auto avg(column_ref<E, T, Tag> c) -> avg_expr<column_ref<E, T, Tag>> {
+    static_assert(detail::numeric_column<T>, "sum() and avg() require a numeric column");
     return {c};
 }
 

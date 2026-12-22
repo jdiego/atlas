@@ -115,7 +115,8 @@ struct recording_owner {
         return atlas::entity_select<Person, recording_owner, decltype(query)>{*this, std::move(query)};
     }
 
-    auto run(std::expected<atlas::sql_command, atlas::pg::error> command) -> atlas::pg_awaitable<atlas::pg::result> {
+    auto run(std::expected<atlas::sql_command, atlas::pg::error> command, atlas::detail::statement_reuse)
+        -> atlas::pg_awaitable<atlas::pg::result> {
         sql = command ? command->sql : command.error().message;
         parameters = command ? command->parameters : atlas::sql_parameters{};
         return never_awaited();

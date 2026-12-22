@@ -4,6 +4,7 @@
 #include "atlas/query/predicate.hpp"
 #include "atlas/query/remove.hpp"
 #include "atlas/query/update.hpp"
+#include "atlas/runtime/statement_reuse.hpp"
 #include "atlas/schema/mapping.hpp"
 
 #include <cstdint>
@@ -19,12 +20,6 @@ namespace atlas {
 enum class statement_scope : std::uint8_t { unset, filtered, all_rows };
 
 namespace detail {
-
-// Whether a command may use the prepared statement cache. A targeted statement
-// may not: it returns no columns, so after a schema change PostgreSQL could not
-// tell that its parameters still have the old types, and would convert values to
-// them without an error.
-enum class statement_reuse : std::uint8_t { cached, never };
 
 // Takes the pending result by value, so the awaitable owns its SQL and
 // parameters and does not refer to the statement that produced them.
