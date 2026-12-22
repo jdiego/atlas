@@ -1,115 +1,44 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Atlas is an async C++23 client library for PostgreSQL, built on Boost.Asio and libpq.
 
-## What this project is
-
-Atlas is an async C++23 client library for PostgreSQL built on Boost.Asio and libpq. It exposes three layers: a thin synchronous RAII wrapper over libpq (`atlas::pg`), an async Boost.Asio coroutine layer (`atlas::async`), and a compile-time schema/query DSL (`atlas::schema`, `atlas::query`).
-
-## Build
-
-Requires: CMake ≥ 3.25, a C++23 compiler (GCC 13 / Clang 16+), Boost (headers + Asio), libpq, and pkg-config. CPM fetches remaining deps on first configure.
+## Build and test
 
 ```bash
-# Configure + build + test (development)
-cmake --preset dev
-cmake --build --preset dev
-ctest --preset dev
-
-# Other presets: release, asan, tsan, coverage, warnings-as-errors
-# Each writes to build/<preset-name>/
-
-# Makefile shortcuts
-make test          # clean build + ctest (Release)
-make fix-format    # auto-fix clang-format + cmake-format
-make format        # check formatting without fixing
-make check         # run cppcheck
-make docs          # Doxygen HTML → build/docs/html/index.html
-make coverage      # gcov report
+cmake --preset dev                                              # writes to build/dev
+cmake --build --preset dev --target atlas_test_suite -j 4
+ATLAS_TEST_CONNINFO="host=localhost dbname=<db>" ./build/dev/bin/atlas_test_suite
+ctest --preset dev                                              # everything; build all targets first
 ```
 
-Speed up clean builds by setting `CPM_SOURCE_CACHE=~/.cache/cpm`.
+- Set `ATLAS_TEST_CONNINFO` when a change touches `src/async`, `src/pg` or `include/atlas/runtime`. Without it, the tests that need a server skip and the run still passes.
+- All unit tests are one ctest entry, `atlas_test_suite`, so `ctest -R <test name>` matches nothing. `ctest -N` lists the entries; the others check packaging and code that must not compile (`test/cmake/`).
+- `tsan` has configure and build presets but no test preset: run `ctest --test-dir build/tsan`.
+- `make test`, `make docs`, `make install` and `make clean` delete all of `build/`, including every preset's build. Use the presets instead.
+- Run the tests for what you changed once, and the full `ctest` once at the end. Don't rerun passing tests or run benchmarks unless asked. For hard-to-reproduce bugs and concurrency changes, check as much as you need.
 
-## Running a single test
+CI is stricter than a local macOS build:
+- Ubuntu uses GCC 14 and Boost 1.83; macOS uses Homebrew's newer Boost. Boost 1.83 mishandles cancellation inside a nested `co_spawn(..., use_awaitable)`: the exception escapes `io_context::run()` and the parent never resumes. Don't rely on cancellation crossing that boundary, even if it passes on macOS.
+- libpq 18 or newer is required to configure.
 
-Tests use boost::ut (expression-based, no macros). Run specific tests via ctest's `-R` filter:
+## Formatting
 
-```bash
-ctest --preset dev -R test_retry       # matches test binary or test name
-ctest --preset dev -R "schema" -V      # verbose output
-```
+A hook formats the lines you change in C++ files. Don't run `make fix-format` or `clang-format -i` on whole files: the committed formatting predates current clang-format versions, so either one buries your change in unrelated edits.
 
-Or build just the test binary and run it directly:
+## Conventions
 
-```bash
-cmake --build --preset dev --target atlas_test_suite
-./build/dev/test/atlas_test_suite
-```
+- Fallible operations return `std::expected<T, pg::error>`; pass errors on with `co_return std::unexpected(res.error())`. Don't throw or drop errors, because callers are promised that database failures are not exceptions. The one exception is cancellation, which `pool.cpp` rethrows as Asio's `operation_aborted`, as Asio itself would.
+- Keep `libpq-fe.h` out of `include/`, because libpq is a private dependency. Use PIMPL or a forward declaration, as in `async_connection.hpp`.
+- Mark new public functions `[[nodiscard]]`. Take read-only strings as `std::string_view`.
 
-## Benchmark
+## Invariants that are easy to break
 
-`benchmark/` is opt-in: configure in Release with `-DATLAS_ENABLE_BENCHMARKS=ON`, then run `atlas_benchmark` with `ATLAS_BENCH_CONNINFO` set. It is the basis for `default_statement_cache_size`.
-
-## Static analysis
-
-```bash
-# clang-tidy (configure with -DATLAS_ENABLE_CLANG_TIDY=ON)
-cmake --preset dev -DATLAS_ENABLE_CLANG_TIDY=ON
-cmake --build --preset dev
-
-# cppcheck (via Makefile)
-make check
-```
-
-## Architecture
-
-### Layer 1 — `atlas::pg` (synchronous libpq wrapper)
-
-`include/atlas/pg/` and `src/pg/`. Provides `connection`, `result`, `error`, and `types`. All operations return `std::expected<T, pg::error>`. `pg::error` carries a `pg::errc` enum (mapped from SQLSTATE), a message string, and `is_retryable()` (true for `serialization_failure` / `deadlock_detected` / `connection_failure`). Both `connection` and `result` use PIMPL to keep libpq types out of public headers — only `async_connection.hpp` forward-declares `PGconn`/`PGresult` directly.
-
-### Layer 2 — `atlas::async` (Boost.Asio coroutine layer)
-
-`include/atlas/async/` and `src/async/`. All async operations return `asio::awaitable<std::expected<T, pg::error>>`. The convenience alias `pg_awaitable<T>` is defined in `async_connection.hpp`.
-
-Key types and their roles:
-- **`async_connection`** — wraps a single `PGconn*` with `asio::posix::stream_descriptor`. Non-blocking connect via `PQconnectStart` + poll. Sends queries with `PQsendQueryParams`; drives the read loop with `async_wait` + `PQconsumeInput`.
-- **`execute_prepared`** — beside `execute()` on the connection, lease, pool, transaction and `database`. The runtime layer uses it for CRUD and `select`, whose statements return every column a parameter touches, so that PostgreSQL rejects one prepared before a column changed type. Targeted statements return none and use `execute()`. Each `async_connection` owns a `detail::statement_cache` (`src/async/detail/`), an LRU from SQL text to statement name that does no I/O. A name is listed as abandoned until the server acknowledges its prepare, which keeps the cache correct when a coroutine is cancelled.
-- **`pool`** — manages a fixed-size vector of `async_connection`s, serialised by an `asio::strand`. `acquire()` suspends the coroutine if no connection is free; `release()` dispatches to the strand and hands off to waiters if any are queued.
-- **`pool_connection`** — RAII lease returned by `pool::acquire()`. Destructor calls `pool::release()` automatically; never call release manually.
-- **`transaction`** — RAII transaction wrapping a `pool_connection`. Destructor fire-and-forgets `ROLLBACK` via `co_spawn(..., detached)` if `commit()` was never called.
-- **`transaction_options`** — isolation level and access mode, accepted by `session::transaction()`, `database::begin()` and `pool::begin()`. `detail::begin_statement` renders them into `BEGIN`; an unset option keeps the server's default.
-- **`with_timeout`** — races an awaitable against `asio::steady_timer` using `awaitable_operators::||`. Returns `pg::errc::query_canceled` if the timer wins. Has a two-arg overload and a three-arg overload that accepts an external `cancellation_slot`.
-- **`with_retry`** — retries an operation up to `max_attempts` times on retryable errors, acquiring a fresh connection per attempt (because a serialization failure leaves the connection in an aborted transaction). Uses exponential backoff: `base_delay * 2^attempt`, capped at `max_delay`. Acquires shift via `min(attempt, 20)` to prevent overflow.
-- **`async_engine.hpp`** — single convenience re-export header for the entire async layer.
-
-### Layer 3 — `atlas::schema` + `atlas::query` (compile-time DSL)
-
-`include/atlas/schema/` and `include/atlas/query/`. Zero heap allocation — all descriptors are `constexpr`-constructible.
-
-- **`column_t<Entity, MemberPtr, ...Constraints>`** — maps a struct field to a SQL column. `member_ptr` drives DDL generation, parameter binding and row decoding. `has_constraint<C>()` is a fold expression over the constraint pack.
-- **`table_t<Entity, ...Columns>`** — aggregates columns. `for_each_column(fn)` visits columns in declaration order, which is the same order used by DDL, SELECT lists and row decoding — preserving this invariant is critical.
-- **`storage_t<...Tables>`** — compile-time registry. `get_table<Entity>()` resolves to the matching `table_t` via `consteval` index lookup; static_asserts if the entity is unregistered.
-- **`ddl.hpp`** — generates `CREATE TABLE` SQL. Has two overloads: one without storage (emits a TODO comment for `REFERENCES` clauses) and one with storage (resolves foreign key table/column names via `find_column`).
-- **`postgres/codec.hpp`** — `postgres_codec<T>` is the only way a value reaches SQL or leaves a row; `decode_row` builds an entity from a `pg::result` row using `for_each_column`.
-- **`query/comparison.hpp`** — which values a column can be compared with or set to. Every predicate, operator and `set()` goes through `make_operand` / `make_assignment`; a number out of range for its column fails in `serialize_context::bind_as`.
-- **`to_command(storage)`** — on every query builder: renders once into `sql_command` (SQL plus nullable parameters), or returns the `pg::error` that prevented it. `to_sql()` and `params()` each return one half.
-
-### Layer 4 — runtime (`database`, `session`, `session_transaction`)
-
-`include/atlas/runtime/`. Non-template handles over a `pool` that run typed CRUD (`crud.hpp`) and queries.
-- **`runtime/select.hpp`** — `entity_select`, returned by `select<Entity>()` on a session or its transaction. `all()`, `first()` and `one()` render before returning, so the awaitable may outlive the builder but not its session.
-- **`runtime/targeted.hpp`** — `entity_update` and `entity_remove`, returned by `update<Entity>()` and `remove<Entity>()` without arguments. `statement_scope` makes `execute()` compile only after `where()` or `all_rows()`.
-
-### Error handling convention
-
-Use `std::expected<T, pg::error>` for all fallible operations. Propagate with `if (!res) { co_return std::unexpected(res.error()); }`. Never throw; never silently discard errors.
+- **Column order:** DDL, SELECT lists, parameter arrays and row decoding all rely on `for_each_column` visiting columns in declaration order. Nothing checks this at runtime.
+- **`execute_prepared()` or `execute()`:** use `execute_prepared()` only for SQL that returns every column its parameters are written to or compared with. Otherwise PostgreSQL cannot detect a statement prepared before a column changed type, and may round or shift values. Targeted `update`/`remove` return no columns, so they use `execute()`.
+- **Statement cache:** a name counts as abandoned until the server acknowledges its prepare. This keeps the cache correct when a coroutine is cancelled part-way.
+- **`with_timeout`:** use the overload that takes the connection whenever the connection is used again. The others leave the query running on the server and its results queued.
+- **Values in SQL:** convert them only through `postgres_codec<T>`, and pair a column with a value only through `make_operand` / `make_assignment`, which is where type and range checks happen.
 
 ## Specs and issues
 
-Approved designs live in `docs/specs/` as `SPEC-NNNN-<slug>.md`, listed in the generated `docs/specs/index.md`; implementation plans live in `docs/plans/`. Issues are tracked in `jdiego/atlas` itself, where the four `kdd:*` labels (`kdd:tracking`, `kdd:delivery`, `kdd:follow-up`, `kdd:decision-needed`) exist.
-
-## Code style
-
-Formatting is enforced by `.clang-format` (LLVM-based) and `.clang-tidy` (strict, `*` minus fuchsia/google/zircon/abseil/altera/llvm families). Run `make fix-format` before committing. The PostToolUse hook in `.claude/settings.json` auto-formats C/C++ files on every edit.
-
-All new public API functions must use `[[nodiscard]]`. Prefer `std::string_view` over `const std::string&` for read-only string parameters. Keep libpq types (`PGconn*`, `PGresult*`) out of public headers via PIMPL or forward declarations.
+Designs are in `docs/specs/` as `SPEC-NNNN-<slug>.md`; `docs/specs/index.md` is generated, so don't edit it by hand. Plans are in `docs/plans/`. Issues are in `jdiego/atlas` and use the labels `kdd:tracking`, `kdd:delivery`, `kdd:follow-up` and `kdd:decision-needed`.
