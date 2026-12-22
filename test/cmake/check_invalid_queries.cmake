@@ -36,5 +36,11 @@ expect_rejected(where_after_all_rows "where() and all_rows() exclude each other"
 expect_rejected(all_rows_after_where "where() and all_rows() exclude each other")
 expect_rejected(update_without_set "requires at least one .set() call")
 expect_rejected(filter_on_another_entity "Entity is not registered in this storage")
+expect_rejected(count_without_from "name the FROM entity with .from<Entity>()")
+expect_rejected(several_entities_without_from "name the FROM entity with .from<Entity>()")
+expect_rejected(aggregate_with_column "cannot select both an aggregate and a plain column")
+expect_rejected(aggregate_in_where "is_predicate")
+expect_rejected(expression_of_another_entity "Entity is not registered in this storage")
+expect_rejected(entity_in_a_list "all<Entity>() on its own")
 
 report_cases()

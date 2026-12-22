@@ -2,7 +2,7 @@
 
 Atlas is a modern C++26 ORM and asynchronous PostgreSQL client built around plain entities, external compile-time mappings, and an explicit Data Mapper runtime.
 
-The project is under active development. The available ORM surface covers mapping, common PostgreSQL codecs, primary-key CRUD, typed queries over one entity, connection pooling, and explicit RAII transactions.
+The project is under active development. The available ORM surface covers mapping, common PostgreSQL codecs, primary-key CRUD, typed queries, projections, and totals over one entity, connection pooling, and explicit RAII transactions.
 
 > Plain objects in the domain, static metadata at the boundary, explicit state at runtime.
 
@@ -189,6 +189,34 @@ Without `order_by()`, PostgreSQL decides which row comes first. A row that canno
 
 Values in predicates are sent as PostgreSQL parameters, like CRUD values. A query that uses an unmapped member returns `pg::errc::mapping_failure`, and one that uses another entity does not compile.
 
+### Selecting columns and totals
+
+`select()` with arguments returns only what they name. Several expressions give a `std::tuple` per row, and a single one gives its value:
+
+```cpp
+auto contacts = co_await db.select(&app::User::name, &app::User::email)
+                    .where(atlas::col(&app::User::active) == true)
+                    .all(); // std::vector<std::tuple<std::string, std::optional<std::string>>>
+
+auto newest = co_await db.select(atlas::max(&app::User::id)).one(); // std::optional<std::int64_t>
+auto users = co_await db.select(atlas::count()).from<app::User>().one(); // std::int64_t
+```
+
+The table comes from the columns. `count()` names none, so on its own it needs `.from<Entity>()`. Everything else works as for whole entities, on a session and on a transaction handle.
+
+| Expression | Type |
+| --- | --- |
+| `&Entity::member` or `atlas::col(&Entity::member)` | the member's type |
+| `atlas::all<Entity>()`, alone | `Entity` |
+| `count()`, `count(column)` | `std::int64_t` |
+| `min(column)`, `max(column)` | `std::optional<T>`, also when the column is already optional |
+| `sum(column)` | `std::optional` of `std::int64_t`, `float`, or `double`, for an integer, `float`, or `double` column |
+| `avg(column)` | `std::optional<double>` |
+
+`min`, `max`, `sum`, and `avg` are empty when no row matches or every value is NULL. `count(column)` skips NULLs, and `count()` counts every row; both are zero when no row matches. `sum` and `avg` require a numeric column, and a sum that does not fit `std::int64_t` returns `pg::errc::decoding_failure`. Totals cover the whole filtered result, so selecting an aggregate together with a plain column does not compile.
+
+`first()` keeps a missing row apart from a NULL value: on a nullable column it returns `std::optional<std::optional<T>>`, whose outer level is empty when no row matches.
+
 ### Updating and removing many rows
 
 `update<Entity>()` and `remove<Entity>()`, without arguments, start a statement for every row that matches a filter. `execute()` returns how many rows it affected, as `std::uint64_t`; zero is a success.
@@ -212,7 +240,7 @@ auto removed = co_await db.remove<app::User>().all_rows().execute();
 
 ## Prepared statements
 
-Each connection keeps the statements that CRUD and `select<Entity>()` use, so PostgreSQL parses and analyzes each one once. Nothing has to be done to use them. `pool_config::statement_cache_size` sets how many a connection keeps, 128 by default; the least recently used one is closed to make room.
+Each connection keeps the statements that CRUD and `select()` use, so PostgreSQL parses and analyzes each one once. Nothing has to be done to use them. `pool_config::statement_cache_size` sets how many a connection keeps, 128 by default; the least recently used one is closed to make room.
 
 ```cpp
 atlas::pool_config config{
@@ -231,6 +259,8 @@ PostgreSQL fixes the types of a statement when it prepares it, so a schema chang
 - A value that only fits the new type, such as a large number after `integer` became `bigint`, fails once on each connection, with a data exception such as `22003`. The next call works.
 
 `update<Entity>()` and `remove<Entity>()` without arguments are not kept. They return no columns, so PostgreSQL could not detect that a kept one is out of date, and might round or shift the values it writes.
+
+A `select()` whose filter compares a value with a column it does not return is not kept either, for the same reason: `select(&User::name).where(atlas::col(&User::age) > 18)` is parsed on every call, and also returning `&User::age` lets it be kept. An aggregate over a column does not count as returning it.
 
 `execute()` with your own SQL does not use the cache. `execute_prepared()` does, and takes the same arguments. Return the columns that its parameters are written to or compared with, so that PostgreSQL can detect a change of their types.
 
@@ -373,6 +403,6 @@ The test user needs permission to create and drop temporary databases because re
 
 Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, or composite primary keys.
 
-Sessions run selects, updates, and removals over one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` can also build joins, projections, and aggregates, but only as SQL: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
+Sessions run selects, projections, totals, updates, and removals over one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` can also build joins, but only as SQL: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
 
 Atlas is PostgreSQL-first: behavior such as `RETURNING`, connection cancellation, transaction cleanup, and SQLSTATE-aware errors is modeled directly rather than hidden behind a lowest-common-denominator database abstraction.

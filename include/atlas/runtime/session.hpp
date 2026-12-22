@@ -3,6 +3,7 @@
 #include "atlas/runtime/crud.hpp"
 #include "atlas/runtime/database.hpp"
 #include "atlas/runtime/select.hpp"
+#include "atlas/runtime/statement_reuse.hpp"
 #include "atlas/runtime/targeted.hpp"
 
 #include <cstddef>
@@ -217,6 +218,14 @@ public:
         return entity_select<Entity, session, decltype(query)>{*this, std::move(query)};
     }
 
+    // Starts a query for columns and aggregates. One expression gives rows of its
+    // type, several give a std::tuple. See entity_select and select_without_from.
+    template<typename... Expressions>
+        requires(sizeof...(Expressions) > 0)
+    [[nodiscard]] auto select(Expressions &&...expressions) {
+        return detail::start_select(*this, std::forward<Expressions>(expressions)...);
+    }
+
     // Starts an UPDATE of the rows a filter matches. See entity_update.
     template<mapped_entity Entity>
     [[nodiscard]] auto update() {
@@ -311,6 +320,14 @@ public:
     [[nodiscard]] auto select() {
         auto query = select_all<Entity>();
         return entity_select<Entity, session_transaction, decltype(query)>{*this, std::move(query)};
+    }
+
+    // Starts a query for columns and aggregates. One expression gives rows of its
+    // type, several give a std::tuple. See entity_select and select_without_from.
+    template<typename... Expressions>
+        requires(sizeof...(Expressions) > 0)
+    [[nodiscard]] auto select(Expressions &&...expressions) {
+        return detail::start_select(*this, std::forward<Expressions>(expressions)...);
     }
 
     // Starts an UPDATE of the rows a filter matches. See entity_update.
