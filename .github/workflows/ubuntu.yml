@@ -16,6 +16,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
 
     # Without a server every async integration suite runs zero tests, so the
     # layer that talks to PostgreSQL would go entirely unexercised in CI.
@@ -79,6 +80,7 @@ jobs:
   # optimised code.
   coverage:
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     services: *postgres-service
 
     steps:
