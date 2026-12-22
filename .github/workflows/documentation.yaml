@@ -12,6 +12,7 @@ jobs:
   build:
     name: Build and publish documentation
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     permissions:
       contents: write # pushes the site to the gh-pages branch
 
