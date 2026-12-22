@@ -10,13 +10,17 @@
 
 **Spec:** `docs/specs/SPEC-0006-phase-3-joins-projections-aggregates.md`, delivery step 1. Joins, `select<E1, E2, …>()`, grouping and views belong to later plans.
 
+## Open questions on the spec
+
+SPEC-0006 does not settle these three. The tasks below are written for the proposed answers; **do not start until the user has confirmed them**, and change the tasks named if an answer differs.
+
+1. **Proposed: a minimal `.from<Entity>()` moves from step 2 to step 1** (Task 3). `count()` names no entity, so `db.select(atlas::count())` cannot know its table, yet the spec puts whole-table totals in this step. A query whose expressions do not name exactly one source offers only `.from<Entity>()`, and any other call on it fails to compile with a message that says so. Step 2 extends it with joins. Task 3 amends the spec's delivery list. The alternative is to leave `count()` on its own to step 2 and offer only `count(column)` now.
+2. **Proposed: `min` and `max` of a nullable column are `std::optional<T>`, not a nested optional** (Task 1). Both "no rows" and "only NULLs" are NULL in PostgreSQL.
+3. **Proposed: an aggregate over a column does not count as returning that column** for the cache rule (Task 2). `SUM(smallint)` and `SUM(integer)` are both `bigint`, so the result would not reveal that the column changed type.
 ## Decisions this plan makes
 
-1. **A minimal `.from<Entity>()` moves from step 2 to step 1.** `count()` names no entity, so `db.select(atlas::count())` cannot know its table, yet the spec puts whole-table totals in this step. A query whose expressions do not name exactly one source offers only `.from<Entity>()`, and any other call on it fails to compile with a message that says so. Step 2 extends it with joins. Task 3 amends the spec's delivery list.
-2. **`min` and `max` of a nullable column are `std::optional<T>`, not a nested optional.** Both "no rows" and "only NULLs" are NULL in PostgreSQL.
-3. **An aggregate over a column does not count as returning that column** for the cache rule. `SUM(smallint)` and `SUM(integer)` are both `bigint`, so the result would not reveal that the column changed type.
-4. **The aggregate-with-column check runs in `all()`, `first()` and `one()`,** not in `select(...)`, so that step 3 can add `group_by()` between them.
-5. **`all<Entity>()` works only as the single expression.** In a list it needs `decode_row` from an offset, which is step 2.
+1. **The aggregate-with-column check runs in `all()`, `first()` and `one()`,** not in `select(...)`, so that step 3 can add `group_by()` between them.
+2. **`all<Entity>()` works only as the single expression.** In a list it needs `decode_row` from an offset, which is step 2.
 
 ## Global Constraints
 
