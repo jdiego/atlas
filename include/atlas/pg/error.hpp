@@ -28,6 +28,7 @@ enum class errc {
     not_found,
     multiple_rows,
     read_only_transaction,
+    grouping_error,
 };
 
 [[nodiscard]] inline auto sqlstate_to_errc(std::string_view sqlstate) noexcept -> errc {
@@ -63,6 +64,9 @@ enum class errc {
     }
     if (sqlstate == "42601") {
         return errc::syntax_error;
+    }
+    if (sqlstate == "42803") {
+        return errc::grouping_error;
     }
     if (sqlstate == "25006") {
         return errc::read_only_transaction;
