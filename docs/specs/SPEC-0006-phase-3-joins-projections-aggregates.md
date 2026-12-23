@@ -215,7 +215,8 @@ auto top = co_await db.select<AuthorStats>()
   compared as the aggregate's result type, ignoring `std::optional`, under the
   Phase 2 comparison rules.
 - `order_by()` accepts an aggregate.
-- An aggregate inside `where()` does not compile.
+- An aggregate inside `where()` or a join's `ON` predicate does not compile,
+  because PostgreSQL always rejects both.
 
 **Which columns may be selected.** Aggregates without `group_by()` total the
 whole result, so a query without `group_by()` that selects both an aggregate and
@@ -267,8 +268,8 @@ Each step is a separate pull request that leaves `main` usable.
   decision, including two columns of one entity with the same C++ type.
 - `atlas_rejects_invalid_queries` gains cases that must not compile: an entity
   outside the sources, several entities without `.from<>()`, an aggregate mixed
-  with a plain column without `group_by()`, an aggregate in `where()`,
-  `having()` without `group_by()`, two sources with the same `Tag::alias`, a view
+  with a plain column without `group_by()`, an aggregate in `where()` or in
+  an `ON` predicate, `having()` without `group_by()`, two sources with the same `Tag::alias`, a view
   field of the wrong type, a non-optional field bound to a left-joined column, a
   member bound twice or not at all, a view that specializes `std::tuple_size`,
   and a type that is both entity and view.
