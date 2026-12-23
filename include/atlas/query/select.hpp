@@ -4,7 +4,7 @@
 //
 // select_query_impl is the internal type that accumulates all query state as
 // template parameters.  select_query<ColRefs...> is the user-facing alias
-// for the initial (no FROM / no WHERE / no ORDER BY / no JOINs) state.
+// for the initial (no FROM, joins or other clauses) state.
 //
 // Method chaining pattern:
 //   Each builder method takes *this by rvalue reference (&&) and returns a
@@ -28,6 +28,7 @@
 #include <variant>
 
 #include "atlas/detail/type_utils.hpp"
+#include "atlas/query/aggregate.hpp"
 #include "atlas/query/expr.hpp"
 #include "atlas/query/join.hpp"
 #include "atlas/query/predicate.hpp"
@@ -68,6 +69,27 @@ template <typename T>
 inline constexpr bool is_all_columns_v = is_all_columns<T>::value;
 
 // ---------------------------------------------------------------------------
+// Internal: normalise select() and group_by() arguments
+// ---------------------------------------------------------------------------
+
+namespace detail {
+
+// Member pointer → column_ref (wrap).
+template <typename Entity, typename T>
+constexpr auto normalize_select_col(T Entity::*ptr) -> atlas::column_ref<Entity, T> {
+    return atlas::column_ref<Entity, T>{ptr};
+}
+
+// Already-wrapped type (aggregate node, column_ref): pass through.
+template <typename T>
+    requires(!std::is_member_pointer_v<std::remove_cvref_t<T>>)
+constexpr auto normalize_select_col(T &&t) -> std::remove_cvref_t<T> {
+    return std::forward<T>(t);
+}
+
+} // namespace detail
+
+// ---------------------------------------------------------------------------
 // select_query_impl — full template state
 // ---------------------------------------------------------------------------
 
@@ -76,7 +98,9 @@ template <typename Selected,                    // std::tuple<column_ref<...>|ag
           typename WherePred = std::monostate,  // predicate node or std::monostate
           typename OrderBy = std::tuple<>,      // std::tuple<order_by_clause<...>, ...>
           typename Joins = std::tuple<>,        // std::tuple<join_clause<...>, ...>
-          typename FromTag = void               // tag for self-join on FROM entity
+          typename FromTag = void,              // tag for self-join on FROM entity
+          typename GroupBy = std::tuple<>,      // std::tuple<column_ref<...>, ...>
+          typename HavingPred = std::monostate  // predicate node or std::monostate
           >
 struct select_query_impl {
 
@@ -91,16 +115,20 @@ struct select_query_impl {
     WherePred where_pred;
     OrderBy order_cols;
     Joins joins;
+    GroupBy group_cols;
+    HavingPred having_pred;
     std::optional<std::size_t> limit_n;
     std::optional<std::size_t> offset_n;
 
     // Named state transitions keep public method signatures in query terms
     // rather than exposing tuple plumbing from detail::.
-    using self_t = select_query_impl<Selected, FromEntity, WherePred, OrderBy, Joins, FromTag>;
+    using self_t = select_query_impl<Selected, FromEntity, WherePred, OrderBy, Joins, FromTag, GroupBy, HavingPred>;
 
     template <typename NewFromEntity = FromEntity, typename NewWherePred = WherePred, typename NewOrderBy = OrderBy,
-              typename NewJoins = Joins, typename NewFromTag = FromTag>
-    using rebind_t = select_query_impl<Selected, NewFromEntity, NewWherePred, NewOrderBy, NewJoins, NewFromTag>;
+              typename NewJoins = Joins, typename NewFromTag = FromTag, typename NewGroupBy = GroupBy,
+              typename NewHavingPred = HavingPred>
+    using rebind_t = select_query_impl<Selected, NewFromEntity, NewWherePred, NewOrderBy, NewJoins, NewFromTag,
+                                       NewGroupBy, NewHavingPred>;
 
     template <typename Source, typename Tag = void>
     using with_from_t = rebind_t<detail::source_entity_t<detail::qualify_source_t<Source, Tag>>, WherePred, OrderBy,
@@ -109,10 +137,20 @@ struct select_query_impl {
     template <typename Predicate>
     using with_where_t = rebind_t<FromEntity, detail::combined_predicate_t<WherePred, Predicate>, OrderBy, Joins, FromTag>;
 
+    template <typename Clause>
+    using with_order_t = rebind_t<FromEntity, WherePred, detail::tuple_append_t<OrderBy, Clause>, Joins, FromTag>;
+
     template <typename Entity, typename T, typename Tag = void>
-    using with_order_by_t =
-        rebind_t<FromEntity, WherePred, detail::tuple_append_t<OrderBy, detail::order_by_clause<Entity, T, Tag>>, Joins,
-                 FromTag>;
+    using with_order_by_t = with_order_t<detail::order_by_clause<Entity, T, Tag>>;
+
+    template <typename... Columns>
+    using with_group_by_t =
+        rebind_t<FromEntity, WherePred, OrderBy, Joins, FromTag,
+                 decltype(std::tuple_cat(std::declval<GroupBy>(), std::declval<std::tuple<Columns...>>()))>;
+
+    template <typename Predicate>
+    using with_having_t = rebind_t<FromEntity, WherePred, OrderBy, Joins, FromTag, GroupBy,
+                                   detail::combined_predicate_t<HavingPred, Predicate>>;
 
     template <typename JoinClause>
     using with_join_clause_t =
@@ -165,7 +203,14 @@ struct select_query_impl {
          *   — is rejected at compile time by detail::qualify_source.
          *
          */
-        return {std::move(selected), std::move(where_pred), std::move(order_cols), std::move(joins), limit_n, offset_n};
+        return {std::move(selected),
+                std::move(where_pred),
+                std::move(order_cols),
+                std::move(joins),
+                std::move(group_cols),
+                std::move(having_pred),
+                limit_n,
+                offset_n};
     }
 
     // -----------------------------------------------------------------------
@@ -180,10 +225,13 @@ struct select_query_impl {
          *   the query: both predicates must hold.
          *
          */
+        static_assert(!detail::names_aggregate<Predicate>(), "an aggregate cannot be used in where()");
         return {std::move(selected),
                 detail::combine_predicates(std::move(where_pred), std::forward<Predicate>(pred)),
                 std::move(order_cols),
                 std::move(joins),
+                std::move(group_cols),
+                std::move(having_pred),
                 limit_n,
                 offset_n};
     }
@@ -211,24 +259,77 @@ struct select_query_impl {
          *   - The returned query has one more element in its OrderBy.
          *
          */
-        auto new_order =
-            std::tuple_cat(std::move(order_cols), std::make_tuple(detail::order_by_clause<Entity, T>{col, ascending}));
-        return {std::move(selected), std::move(where_pred), std::move(new_order), std::move(joins), limit_n, offset_n};
+        return std::move(*this).append_order(detail::order_by_clause<Entity, T>{col, ascending});
     }
 
     // For tagged self-join columns, pass a column_ref produced by
     // col<table_instance<E,Tag>>(...) to the column_ref overload below.
     template <typename Entity, typename T, typename Tag>
     auto order_by(column_ref<Entity, T, Tag> col, bool ascending = true) && -> with_order_by_t<Entity, T, Tag> {
-        auto new_order = std::tuple_cat(std::move(order_cols),
-                                        std::make_tuple(detail::order_by_clause<Entity, T, Tag>{col.ptr, ascending}));
-        return {std::move(selected), std::move(where_pred), std::move(new_order), std::move(joins), limit_n, offset_n};
+        return std::move(*this).append_order(detail::order_by_clause<Entity, T, Tag>{col.ptr, ascending});
     }
 
     // As above, for col(...).asc() and col(...).desc().
     template <typename Entity, typename T, typename Tag>
     auto order_by(detail::order_by_clause<Entity, T, Tag> clause) && -> with_order_by_t<Entity, T, Tag> {
-        return std::move(*this).order_by(column_ref<Entity, T, Tag>{clause.col}, clause.ascending);
+        return std::move(*this).append_order(clause);
+    }
+
+    // count(...), or another aggregate, which PostgreSQL computes for each group.
+    template <is_aggregate Aggregate>
+    auto order_by(Aggregate aggregate, bool ascending = true) && -> with_order_t<detail::aggregate_order<Aggregate>> {
+        return std::move(*this).append_order(detail::aggregate_order<Aggregate>{aggregate, ascending});
+    }
+
+    // As above, for count(...).asc() and count(...).desc().
+    template <typename Aggregate>
+    auto order_by(detail::aggregate_order<Aggregate> clause) && -> with_order_t<detail::aggregate_order<Aggregate>> {
+        return std::move(*this).append_order(clause);
+    }
+
+    // -----------------------------------------------------------------------
+    // .group_by(columns...)
+    // -----------------------------------------------------------------------
+    // Returns a row per distinct combination of the columns, each a member
+    // pointer or a col(...). Calling it again adds columns. PostgreSQL decides
+    // which other columns the query may still select, and rejects the rest with
+    // errc::grouping_error.
+    template <typename... Columns>
+    [[nodiscard]] auto group_by(Columns... columns) && {
+        constexpr bool are_columns =
+            sizeof...(Columns) > 0 && ((is_column_ref<Columns> || std::is_member_object_pointer_v<Columns>) && ...);
+        static_assert(are_columns, "group_by() takes columns: member pointers or col(...)");
+        if constexpr (are_columns) {
+            using Result = with_group_by_t<decltype(detail::normalize_select_col(columns))...>;
+            return Result{std::move(selected),
+                          std::move(where_pred),
+                          std::move(order_cols),
+                          std::move(joins),
+                          std::tuple_cat(std::move(group_cols), std::tuple{detail::normalize_select_col(columns)...}),
+                          std::move(having_pred),
+                          limit_n,
+                          offset_n};
+        } else {
+            return std::move(*this);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // .having(predicate)
+    // -----------------------------------------------------------------------
+    // Keeps the groups that satisfy the predicate, which may compare aggregates.
+    // Calling it again narrows the query: both predicates must hold.
+    template <is_predicate Predicate>
+    [[nodiscard]] auto having(Predicate &&pred) && -> with_having_t<Predicate> {
+        static_assert(std::tuple_size_v<GroupBy> > 0, "having() needs .group_by(...) before it");
+        return {std::move(selected),
+                std::move(where_pred),
+                std::move(order_cols),
+                std::move(joins),
+                std::move(group_cols),
+                detail::combine_predicates(std::move(having_pred), std::forward<Predicate>(pred)),
+                limit_n,
+                offset_n};
     }
 
     // -----------------------------------------------------------------------
@@ -289,11 +390,18 @@ struct select_query_impl {
          *   Mixing table_instance with a separate Tag is a compile error.
          *
          */
+        static_assert(!detail::names_aggregate<OnPredicate>(), "an aggregate cannot be used in an ON predicate");
         using JoinSource = detail::qualify_source_t<RhsSource, RhsTag>;
         using JoinT = join_clause<JoinSource, std::remove_cvref_t<OnPredicate>, join_kind::inner>;
         auto new_join = std::tuple_cat(std::move(joins), std::make_tuple(JoinT{std::forward<OnPredicate>(on)}));
-        return {
-            std::move(selected), std::move(where_pred), std::move(order_cols), std::move(new_join), limit_n, offset_n};
+        return {std::move(selected),
+                std::move(where_pred),
+                std::move(order_cols),
+                std::move(new_join),
+                std::move(group_cols),
+                std::move(having_pred),
+                limit_n,
+                offset_n};
     }
 
     // -----------------------------------------------------------------------
@@ -318,11 +426,18 @@ struct select_query_impl {
          *
          * Source forms accepted: see .inner_join() above.
          */
+        static_assert(!detail::names_aggregate<OnPredicate>(), "an aggregate cannot be used in an ON predicate");
         using JoinSource = detail::qualify_source_t<RhsSource, RhsTag>;
         using JoinT = join_clause<JoinSource, std::remove_cvref_t<OnPredicate>, join_kind::left>;
         auto new_join = std::tuple_cat(std::move(joins), std::make_tuple(JoinT{std::forward<OnPredicate>(on)}));
-        return {
-            std::move(selected), std::move(where_pred), std::move(order_cols), std::move(new_join), limit_n, offset_n};
+        return {std::move(selected),
+                std::move(where_pred),
+                std::move(order_cols),
+                std::move(new_join),
+                std::move(group_cols),
+                std::move(having_pred),
+                limit_n,
+                offset_n};
     }
 
     // -----------------------------------------------------------------------
@@ -351,6 +466,18 @@ struct select_query_impl {
     }
 
 private:
+    template <typename Clause>
+    auto append_order(Clause clause) && -> with_order_t<Clause> {
+        return {std::move(selected),
+                std::move(where_pred),
+                std::tuple_cat(std::move(order_cols), std::tuple<Clause>{clause}),
+                std::move(joins),
+                std::move(group_cols),
+                std::move(having_pred),
+                limit_n,
+                offset_n};
+    }
+
     template<typename... Tables>
     [[nodiscard]] auto render(const storage_t<Tables...> &db, serialize_context &ctx) const -> std::string {
         static_assert(!std::is_same_v<FromEntity, std::monostate>,
@@ -366,7 +493,8 @@ private:
                       "an ON predicate names an entity that is not joined yet: it may name the FROM entity, the "
                       "entities joined before it, and the one it joins");
         static_assert(detail::all_name_only<Selected, sources> && detail::names_only<WherePred, sources>() &&
-                          detail::all_name_only<OrderBy, sources>,
+                          detail::all_name_only<OrderBy, sources> && detail::all_name_only<GroupBy, sources> &&
+                          detail::names_only<HavingPred, sources>(),
                       "the query names an entity that is not among its sources: the FROM entity and the ones it joins");
 
         ctx.aliases = detail::assign_aliases(std::type_identity<sources>{}, db);
@@ -462,8 +590,23 @@ private:
             sql += serialize_predicate(where_pred, db, ctx);
         }
 
-        // ORDER BY stores raw member pointers; wrap each one in a temporary
-        // column_ref so it can reuse the standard qualified-column serializer.
+        if constexpr (std::tuple_size_v<GroupBy> > 0) {
+            sql += " GROUP BY ";
+            std::apply(
+                [&](const auto &first, const auto &...rest) {
+                    sql += serialize_column_ref(first, db, ctx);
+                    ((sql += ", " + serialize_column_ref(rest, db, ctx)), ...);
+                },
+                group_cols);
+        }
+
+        if constexpr (!std::is_same_v<HavingPred, std::monostate>) {
+            sql += " HAVING ";
+            sql += serialize_predicate(having_pred, db, ctx);
+        }
+
+        // For a column, ORDER BY stores the raw member pointer; wrap it in a
+        // temporary column_ref so it can reuse the qualified-column serializer.
         if constexpr (std::tuple_size_v<OrderBy> > 0) {
             sql += " ORDER BY ";
             bool first_order = true;
@@ -472,12 +615,16 @@ private:
                 [&](const auto &...clauses) {
                     auto append_order = [&](const auto &clause) {
                         using Clause = std::remove_cvref_t<decltype(clause)>;
-                        using OrderTag = typename Clause::tag_type;
                         if (!first_order) {
                             sql += ", ";
                         }
 
-                        sql += serialize_column_ref(detail::tagged_column_ref<OrderTag>(clause.col), db, ctx);
+                        if constexpr (is_specialization_of<detail::aggregate_order, Clause>) {
+                            sql += serialize_aggregate(clause.aggregate, db, ctx);
+                        } else {
+                            using OrderTag = typename Clause::tag_type;
+                            sql += serialize_column_ref(detail::tagged_column_ref<OrderTag>(clause.col), db, ctx);
+                        }
                         sql += (clause.ascending ? " ASC" : " DESC");
                         first_order = false;
                     };
@@ -504,33 +651,12 @@ private:
 
 // ---------------------------------------------------------------------------
 // User-facing alias: select_query<ColRefs...>
-// Initial state: no FROM, no WHERE, no ORDER BY, no JOINs.
+// Initial state: no FROM, joins or other clauses.
 // ---------------------------------------------------------------------------
 
 template <typename... Selected>
 using select_query =
     select_query_impl<std::tuple<Selected...>, std::monostate, std::monostate, std::tuple<>, std::tuple<>, void>;
-
-// ---------------------------------------------------------------------------
-// Internal: normalise select() arguments
-// ---------------------------------------------------------------------------
-
-namespace detail {
-
-// Member pointer → column_ref (wrap).
-template <typename Entity, typename T>
-constexpr auto normalize_select_col(T Entity::*ptr) -> atlas::column_ref<Entity, T> {
-    return atlas::column_ref<Entity, T>{ptr};
-}
-
-// Already-wrapped type (aggregate node, column_ref): pass through.
-template <typename T>
-    requires(!std::is_member_pointer_v<std::remove_cvref_t<T>>)
-constexpr auto normalize_select_col(T &&t) -> std::remove_cvref_t<T> {
-    return std::forward<T>(t);
-}
-
-} // namespace detail
 
 // ---------------------------------------------------------------------------
 // Factory: atlas::select(args...)
@@ -567,6 +693,8 @@ constexpr auto select(Args &&...args) -> select_query<select_expr_t<Args &&>...>
     static_assert(sizeof...(Args) > 0, "atlas::select() requires at least one column or aggregate");
 
     return {std::make_tuple(detail::normalize_select_col(std::forward<Args>(args))...),
+            {},
+            {},
             {},
             {},
             {},
@@ -631,7 +759,7 @@ constexpr auto select_all() {
     using AllColumns = all_columns_t<SourceT>;
     using query_t =
         select_query_impl<std::tuple<AllColumns>, Entity, std::monostate, std::tuple<>, std::tuple<>, SourceTag>;
-    return query_t{std::make_tuple(AllColumns{}), {}, {}, {}, std::nullopt, std::nullopt};
+    return query_t{std::make_tuple(AllColumns{}), {}, {}, {}, {}, {}, std::nullopt, std::nullopt};
 }
 
 } // namespace atlas

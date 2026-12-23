@@ -98,6 +98,7 @@ struct update_query_impl {
     requires is_predicate<Predicate>
     auto where(Predicate&& pred) && -> update_query_impl<Entity, SetClauses, detail::combined_predicate_t<WherePred, Predicate>>
     {
+        static_assert(!detail::names_aggregate<Predicate>(), "an aggregate cannot be used in where()");
         /*
          * What this function does:
          *   Attaches a WHERE predicate to the UPDATE. Calling it again narrows

@@ -40,6 +40,7 @@ struct remove_query {
     template<typename P> requires is_predicate<P>
     auto where(P&& p) && -> remove_query<Entity, detail::combined_predicate_t<Predicate, P>>
     {
+        static_assert(!detail::names_aggregate<P>(), "an aggregate cannot be used in where()");
         return {detail::combine_predicates(std::move(where_pred), std::forward<P>(p))};
     }
 

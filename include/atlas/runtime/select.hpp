@@ -236,6 +236,32 @@ public:
         return rebind(std::move(query_).order_by(clause));
     }
 
+    template <is_aggregate Aggregate>
+    [[nodiscard]] auto order_by(Aggregate aggregate, bool ascending = true) && {
+        return rebind(std::move(query_).order_by(aggregate, ascending));
+    }
+
+    // count(...).asc() or count(...).desc(), or those of another aggregate.
+    template <typename Aggregate>
+    [[nodiscard]] auto order_by(detail::aggregate_order<Aggregate> clause) && {
+        return rebind(std::move(query_).order_by(clause));
+    }
+
+    // Returns a row per distinct combination of the columns. Calling it again adds
+    // columns. PostgreSQL decides which other columns may be selected, and rejects
+    // the rest with errc::grouping_error.
+    template <typename... Columns>
+    [[nodiscard]] auto group_by(Columns... columns) && {
+        return rebind(std::move(query_).group_by(columns...));
+    }
+
+    // Keeps the groups that satisfy the predicate, which may compare aggregates.
+    // Needs group_by() before it. Calling it again narrows the query.
+    template <is_predicate Predicate>
+    [[nodiscard]] auto having(Predicate &&predicate) && {
+        return rebind(std::move(query_).having(std::forward<Predicate>(predicate)));
+    }
+
     [[nodiscard]] auto limit(std::size_t count) && {
         return rebind(std::move(query_).limit(count));
     }
@@ -284,8 +310,8 @@ private:
     }
 
     [[nodiscard]] auto run() const -> pg_awaitable<pg::result> {
-        static_assert(!detail::mixes_aggregates_v<Selected>,
-                      "a query without grouping cannot select both an aggregate and a plain column");
+        static_assert(!detail::mixes_aggregates_v<Selected> || std::tuple_size_v<decltype(Query::group_cols)> != 0,
+                      "a query without group_by() cannot select both an aggregate and a plain column or entity");
         const auto reuse = detail::returns_compared_columns(query_) ? detail::statement_reuse::cached
                                                                     : detail::statement_reuse::never;
         return owner_->run(query_.to_command(detail::schema_of(std::type_identity<typename Query::sources>{})), reuse);
@@ -320,6 +346,14 @@ public:
     }
     template<typename... Args>
     void order_by(Args &&...) && {
+        require_from<Args...>();
+    }
+    template <typename... Args>
+    void group_by(Args &&...) && {
+        require_from<Args...>();
+    }
+    template <typename... Args>
+    void having(Args &&...) && {
         require_from<Args...>();
     }
     template<typename... Args>

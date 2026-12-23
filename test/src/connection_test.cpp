@@ -180,6 +180,8 @@ ut::suite<"connection/unit/error_mapping"> error_mapping_suite = [] {
         expect(sqlstate_to_errc("23P01") == errc::exclusion_violation);
     };
 
+    "42803 maps to grouping_error"_test = [] { expect(sqlstate_to_errc("42803") == errc::grouping_error); };
+
     "25P02 maps to transaction_aborted"_test = [] {
         expect(sqlstate_to_errc("25P02") == errc::transaction_aborted);
     };

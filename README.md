@@ -2,7 +2,7 @@
 
 Atlas is a modern C++26 ORM and asynchronous PostgreSQL client built around plain entities, external compile-time mappings, and an explicit Data Mapper runtime.
 
-The project is under active development. The available ORM surface covers mapping, common PostgreSQL codecs, primary-key CRUD, typed queries with joins, projections, and totals, connection pooling, and explicit RAII transactions.
+The project is under active development. The available ORM surface covers mapping, common PostgreSQL codecs, primary-key CRUD, typed queries with joins, projections, grouping, and totals, connection pooling, and explicit RAII transactions.
 
 > Plain objects in the domain, static metadata at the boundary, explicit state at runtime.
 
@@ -213,7 +213,7 @@ The table comes from the columns. `count()` names none, so on its own it needs `
 | `sum(column)` | `std::optional` of `std::int64_t`, `float`, or `double`, for an integer, `float`, or `double` column |
 | `avg(column)` | `std::optional<double>` |
 
-`min`, `max`, `sum`, and `avg` are empty when no row matches or every value is NULL. `count(column)` skips NULLs, and `count()` counts every row; both are zero when no row matches. `sum` and `avg` require a numeric column, and a sum that does not fit `std::int64_t` returns `pg::errc::decoding_failure`. `min` and `max` need a column type that PostgreSQL can compare that way: `bool`, for example, compiles but the server rejects it. Totals cover the whole filtered result, so selecting an aggregate together with a plain column does not compile, and the server rejects `order_by()` on them.
+`min`, `max`, `sum`, and `avg` are empty when no row matches or every value is NULL. `count(column)` skips NULLs, and `count()` counts every row; both are zero when no row matches. `sum` and `avg` require a numeric column, and a sum that does not fit `std::int64_t` returns `pg::errc::decoding_failure`. `min` and `max` need a column type that PostgreSQL can compare that way: `bool`, for example, compiles but the server rejects it. Without `group_by()`, totals cover the whole filtered result, so selecting an aggregate together with a plain column or entity does not compile, and ordering them by a plain column returns `pg::errc::grouping_error`.
 
 `first()` keeps a missing row apart from a NULL value: on a nullable column it returns `std::optional<std::optional<T>>`, whose outer level is empty when no row matches.
 
@@ -255,6 +255,28 @@ auto staff = co_await db.select<app::Employee, Manager>()
 ```
 
 In the SQL, a table without such an alias gets the first letter of its name, with a number when another table of the query already has it.
+
+### Grouping rows
+
+`group_by()` returns one row per distinct combination of its columns, and aggregates then cover each group. `having()` filters the groups, as `where()` filters the rows before they are grouped:
+
+```cpp
+auto top = co_await db.select(atlas::all<app::User>(), atlas::count(&app::Post::id))
+               .from<app::User>()
+               .inner_join<app::Post>(atlas::col(&app::Post::author_id) == atlas::col(&app::User::id))
+               .group_by(&app::User::id)
+               .having(atlas::count(&app::Post::id) >= 5)
+               .order_by(atlas::count(&app::Post::id).desc())
+               .limit(10)
+               .all(); // std::vector<std::tuple<app::User, std::int64_t>>
+```
+
+- **Columns.** `group_by()` takes one or more member pointers or `atlas::col(...)`, and calling it again adds columns.
+- **Selecting.** PostgreSQL accepts a selected column that is grouped, inside an aggregate, or of a table whose primary key is grouped, as `app::User` is above. Any other returns `pg::errc::grouping_error`.
+- **Filtering groups.** `having()` needs `group_by()` before it, accepts predicates on aggregates and columns, and narrows when repeated. An aggregate has the six comparison operators and is always on the left. A value is compared as the aggregate's result type, ignoring `std::optional`, so `avg` of an integer column accepts `2.5` and `count` does not.
+- **Ordering.** `order_by()` accepts an aggregate, alone or with `asc()` or `desc()`.
+
+An aggregate in `where()` or in an `ON` condition does not compile.
 
 ### Updating and removing many rows
 
@@ -299,7 +321,7 @@ PostgreSQL fixes the types of a statement when it prepares it, so a schema chang
 
 `update<Entity>()` and `remove<Entity>()` without arguments are not kept. They return no columns, so PostgreSQL could not detect that a kept one is out of date, and might round or shift the values it writes.
 
-A `select()` that compares a value with a column it does not return, in `where()` or in an `ON` condition, is not kept either, for the same reason: `select(&app::User::name).where(atlas::col(&app::User::active) == true)` is parsed on every call, and also returning `&app::User::active` lets it be kept. An aggregate over a column does not count as returning it.
+A `select()` that compares a value with a column or aggregate it does not return, in `where()`, an `ON` condition, or `having()`, is not kept either, for the same reason: `select(&app::User::name).where(atlas::col(&app::User::active) == true)` is parsed on every call, and also returning `&app::User::active` lets it be kept. An aggregate over a column does not count as returning it.
 
 `execute()` with your own SQL does not use the cache. `execute_prepared()` does, and takes the same arguments. Return the columns that its parameters are written to or compared with, so that PostgreSQL can detect a change of their types.
 
@@ -442,6 +464,6 @@ The test user needs permission to create and drop temporary databases because re
 
 Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, or composite primary keys.
 
-Sessions run selects with inner and left joins, projections, and totals, and updates and removals of one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` build the same statements as SQL only: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
+Sessions run selects with inner and left joins, projections, grouping, and totals, and updates and removals of one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` build the same statements as SQL only: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
 
 Atlas is PostgreSQL-first: behavior such as `RETURNING`, connection cancellation, transaction cleanup, and SQLSTATE-aware errors is modeled directly rather than hidden behind a lowest-common-denominator database abstraction.

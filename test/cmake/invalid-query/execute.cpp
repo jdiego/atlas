@@ -4,6 +4,7 @@
 #include "atlas/runtime/session.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -32,6 +33,20 @@
 #define join_on_an_aggregate 22
 #define unsupported_expression 23
 #define entity_selected_twice 24
+#define aggregate_as_predicate 25
+#define aggregate_in_update_where 26
+#define aggregate_in_remove_where 27
+#define aggregate_in_on 28
+#define entity_with_aggregate 29
+#define having_without_group_by 30
+#define group_by_an_aggregate 31
+#define group_by_nothing 32
+#define group_by_another_entity 33
+#define having_on_another_entity 34
+#define order_by_aggregate_of_another_entity 35
+#define group_by_without_from 36
+#define aggregate_compared_with_optional 37
+#define count_compared_with_floating 38
 
 namespace fixture {
 
@@ -85,6 +100,13 @@ using second_user = atlas::table_instance<User, second_tag>;
         .order_by(&Post::id)
         .all();
     (void)db.select<User, first_user>().left_join<first_user>(col<first_user>(&User::id) == col(&User::id)).all();
+    (void)db.select(atlas::all<User>(), atlas::count(&Post::id))
+        .from<User>()
+        .inner_join<Post>(col(&Post::user_id) == col(&User::id))
+        .group_by(&User::id)
+        .having(atlas::count(&Post::id) >= 5)
+        .order_by(atlas::count(&Post::id).desc())
+        .all();
 #elif ATLAS_CASE == update_without_filter
     (void)db.update<User>().set(&User::name, "x").execute();
 #elif ATLAS_CASE == remove_without_filter
@@ -104,7 +126,7 @@ using second_user = atlas::table_instance<User, second_tag>;
 #elif ATLAS_CASE == aggregate_with_column
     (void)db.select(&User::name, atlas::count()).all();
 #elif ATLAS_CASE == aggregate_in_where
-    (void)db.select(&User::id).where(atlas::count(&User::id)).all();
+    (void)db.select(&User::id).where(col(&User::id) > 1 && !(atlas::count(&User::id) > 1)).all();
 #elif ATLAS_CASE == expression_of_another_entity
     (void)db.select(&User::id, &Post::id).from<User>().all();
 #elif ATLAS_CASE == unjoined_entity
@@ -140,6 +162,34 @@ using second_user = atlas::table_instance<User, second_tag>;
     (void)db.select(5).from<User>().all();
 #elif ATLAS_CASE == entity_selected_twice
     (void)db.select<User, User>().all();
+#elif ATLAS_CASE == aggregate_as_predicate
+    (void)db.select(&User::id).where(atlas::count(&User::id)).all();
+#elif ATLAS_CASE == aggregate_in_update_where
+    (void)db.update<User>().set(&User::name, "x").where(atlas::count(&User::id) > 1).execute();
+#elif ATLAS_CASE == aggregate_in_remove_where
+    (void)db.remove<User>().where(atlas::count() > 1).execute();
+#elif ATLAS_CASE == aggregate_in_on
+    (void)db.select(&User::id).inner_join<Post>(atlas::count(&Post::id) == col(&User::id)).all();
+#elif ATLAS_CASE == entity_with_aggregate
+    (void)db.select(atlas::all<User>(), atlas::count()).all();
+#elif ATLAS_CASE == having_without_group_by
+    (void)db.select(atlas::count(&User::id)).having(atlas::count(&User::id) > 1).all();
+#elif ATLAS_CASE == group_by_an_aggregate
+    (void)db.select(&User::id).group_by(atlas::count(&User::id)).all();
+#elif ATLAS_CASE == group_by_nothing
+    (void)db.select(&User::id).group_by().all();
+#elif ATLAS_CASE == group_by_another_entity
+    (void)db.select(&User::id).group_by(&Post::id).all();
+#elif ATLAS_CASE == having_on_another_entity
+    (void)db.select(&User::id).group_by(&User::id).having(atlas::count(&Post::id) > 1).all();
+#elif ATLAS_CASE == order_by_aggregate_of_another_entity
+    (void)db.select(&User::id).group_by(&User::id).order_by(atlas::count(&Post::id)).all();
+#elif ATLAS_CASE == group_by_without_from
+    (void)db.select(atlas::count()).group_by(&User::name).all();
+#elif ATLAS_CASE == aggregate_compared_with_optional
+    (void)(atlas::max(&User::id) == std::optional<std::int64_t>{1});
+#elif ATLAS_CASE == count_compared_with_floating
+    (void)(atlas::count() > 2.5);
 #endif
 }
 
