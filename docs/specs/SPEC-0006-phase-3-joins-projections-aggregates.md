@@ -281,9 +281,14 @@ Each step is a separate pull request that leaves `main` usable.
 
 ## Breaking changes
 
-None in behaviour. `select<Entity>()` and the builder's existing calls keep their
-SQL and results; everything else is added. `pg::errc` gains `grouping_error`, so
-a `switch` over it with no `default` needs a new case.
+- A builder query that names a table under one instance and reads it under
+  another, as in `select(col<mgr>(&User::id)).from<User>()`, no longer compiles.
+  PostgreSQL accepted it only when both instances happened to get the same alias.
+  Use the same instance in both places.
+- `pg::errc` gains `grouping_error`, so a `switch` over it with no `default` needs
+  a new case.
+
+Every other existing call keeps its SQL and results; the rest is added.
 
 ## Deliberate exclusions
 
