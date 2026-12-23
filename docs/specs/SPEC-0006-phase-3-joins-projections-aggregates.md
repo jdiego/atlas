@@ -1,6 +1,6 @@
 # SPEC-0006 — Phase 3 Joins, Projections and Aggregates
 
-**Status:** In delivery
+**Status:** Delivered
 **Date:** 2026-12-20
 **Areas:** data-mapper, queries
 **Components:** include/atlas/runtime, include/atlas/query, include/atlas/postgres
