@@ -24,6 +24,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "atlas/pg/error.hpp"
 #include "atlas/postgres/codec.hpp"
@@ -63,12 +64,25 @@ template <typename Target, typename T>
     }
 }
 
+// Identifies a source at runtime by the address of its variable. It is not const,
+// so that a linker cannot merge the variables of two sources.
+template <typename Source>
+inline char source_key{};
+
+// The alias a query gave one of its sources.
+struct source_alias {
+    const void *source;
+    std::string alias;
+};
+
 } // namespace detail
 
 struct serialize_context {
     column_style columns = column_style::qualified;
     sql_parameters params{};
     std::optional<pg::error> error{};
+    // Set by a query with aliases. Without them a column uses table_alias.
+    std::vector<detail::source_alias> aliases{};
 
     // Encodes value as the next parameter and returns its "$N" placeholder. A
     // value that cannot be encoded still takes its slot, so later placeholders
@@ -131,7 +145,7 @@ concept has_alias = requires {
     { Tag::alias } -> std::convertible_to<std::string_view>;
 };
 
-// The alias a table gets in a SELECT: Tag::alias when the tag carries one,
+// The alias a table prefers in a SELECT: Tag::alias when the tag carries one,
 // otherwise the first letter of the table name. A name that does not start with
 // an ASCII letter would not give a valid unquoted identifier, so it uses "t".
 template <typename Tag>
@@ -145,6 +159,17 @@ template <typename Tag>
         }
         return initial >= 'a' && initial <= 'z' ? std::string{initial} : std::string{"t"};
     }
+}
+
+// The alias of a source in the query being rendered.
+template <typename Source>
+[[nodiscard]] auto alias_in(const serialize_context &ctx, std::string_view table_name) -> std::string {
+    for (const auto &[source, alias] : ctx.aliases) {
+        if (source == &source_key<Source>) {
+            return alias;
+        }
+    }
+    return table_alias<source_tag_t<Source>>(table_name);
 }
 
 // Binds the count of a LIMIT or OFFSET, which PostgreSQL reads as a bigint.
@@ -179,14 +204,9 @@ template <typename Tag>
 // serialize_column_ref<Entity, T, Tag, Tables...>
 // ---------------------------------------------------------------------------
 // Returns the SQL column name in the style ctx asks for, e.g. u."email" or
-// "email". See detail::table_alias for how the alias is chosen.
+// "email". See detail::assign_aliases for how a query chooses its aliases.
 //
 // A member the table does not map records errc::mapping_failure in ctx.
-//
-// Known limitation: the default first-letter scheme collides when two
-// distinct tables share an initial (e.g. "users" and "updates"). For
-// self-join this is resolved explicitly by providing tags with aliases.
-// Cross-table collisions still need a future alias-map pass.
 
 template <typename Entity, typename T, typename Tag, typename... Tables>
 [[nodiscard]] std::string serialize_column_ref(const column_ref<Entity, T, Tag> &ref, const storage_t<Tables...> &db,
@@ -208,7 +228,7 @@ template <typename Entity, typename T, typename Tag, typename... Tables>
         }
         return name;
     }
-    return detail::table_alias<Tag>(table.name) + "." + name;
+    return detail::alias_in<detail::source_from_parts_t<Entity, Tag>>(ctx, table.name) + "." + name;
 }
 
 // ---------------------------------------------------------------------------

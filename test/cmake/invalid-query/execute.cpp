@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #define valid 0
 #define update_without_filter 1
@@ -19,6 +20,11 @@
 #define aggregate_in_where 10
 #define expression_of_another_entity 11
 #define entity_in_a_list 12
+#define unjoined_tag 13
+#define order_by_another_entity 14
+#define on_names_a_later_join 15
+#define same_source_twice 16
+#define same_tag_alias 17
 
 namespace fixture {
 
@@ -34,14 +40,26 @@ constexpr auto atlas_mapping(User *) {
 
 struct Post {
     std::int64_t id{};
+    std::int64_t user_id{};
 };
 
 constexpr auto atlas_mapping(Post *) {
-    return atlas::make_table<Post>("posts", atlas::make_column("id", &Post::id, atlas::primary_key()));
+    return atlas::make_table<Post>("posts", atlas::make_column("id", &Post::id, atlas::primary_key()),
+                                   atlas::make_column("user_id", &Post::user_id));
 }
+
+struct first_tag {
+    static constexpr std::string_view alias = "x";
+};
+struct second_tag {
+    static constexpr std::string_view alias = "X";
+};
+using first_user = atlas::table_instance<User, first_tag>;
+using second_user = atlas::table_instance<User, second_tag>;
 
 [[maybe_unused]] void run(atlas::session &db) {
     using atlas::col;
+    [[maybe_unused]] constexpr auto schema = atlas::make_schema<User, Post>();
 #if ATLAS_CASE == valid
     (void)db.update<User>().set(&User::name, "x").where(col(&User::id) == 1).execute();
     (void)db.update<User>().where(col(&User::id) == 1).set(&User::name, "x").execute();
@@ -74,6 +92,23 @@ constexpr auto atlas_mapping(Post *) {
     (void)db.select(&User::id, &Post::id).from<User>().all();
 #elif ATLAS_CASE == entity_in_a_list
     (void)db.select(atlas::all<User>(), &User::id).all();
+#elif ATLAS_CASE == unjoined_tag
+    (void)atlas::select(col<first_user>(&User::id)).from<User>().to_command(schema);
+#elif ATLAS_CASE == order_by_another_entity
+    (void)atlas::select(&User::id).from<User>().order_by(&Post::id).to_command(schema);
+#elif ATLAS_CASE == on_names_a_later_join
+    (void)atlas::select(&User::id)
+        .from<User>()
+        .inner_join<first_user>(col<first_user>(&User::id) == col(&Post::user_id))
+        .inner_join<Post>(col(&Post::user_id) == col(&User::id))
+        .to_command(schema);
+#elif ATLAS_CASE == same_source_twice
+    (void)atlas::select(&User::id).from<User>().inner_join<User>(col(&User::id) == 1).to_command(schema);
+#elif ATLAS_CASE == same_tag_alias
+    (void)atlas::select(col<first_user>(&User::id))
+        .from<first_user>()
+        .inner_join<second_user>(col<second_user>(&User::id) == col<first_user>(&User::id))
+        .to_command(schema);
 #endif
 }
 

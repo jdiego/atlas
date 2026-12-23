@@ -32,6 +32,7 @@
 #include "atlas/query/join.hpp"
 #include "atlas/query/predicate.hpp"
 #include "atlas/query/source.hpp"
+#include "atlas/query/sources.hpp"
 #include "atlas/query/sql_serialize.hpp"
 #include "atlas/schema/storage.hpp"
 
@@ -78,6 +79,12 @@ template <typename Selected,                    // std::tuple<column_ref<...>|ag
           typename FromTag = void               // tag for self-join on FROM entity
           >
 struct select_query_impl {
+
+    using from_source = detail::source_from_parts_t<FromEntity, FromTag>;
+
+    // Every source the query may name, and those whose row may be missing.
+    using sources = detail::query_sources_t<from_source, Joins>;
+    using left_joined_sources = detail::left_joined_sources_t<Joins>;
 
     // Runtime state — stored by value.
     Selected selected;
@@ -352,6 +359,18 @@ private:
         static_assert(std::tuple_size_v<Selected> > 0,
                       "select_query::to_sql() requires at least one selected expression");
 
+        static_assert(!detail::has_repeated_source<sources>,
+                      "the same entity is a source twice: tell its instances apart with table_instance");
+        static_assert(!detail::has_repeated_tag_alias<sources>, "two sources of a query have the same Tag::alias");
+        static_assert(detail::joins_are_in_order<from_source, Joins>,
+                      "an ON predicate names an entity that is not joined yet: it may name the FROM entity, the "
+                      "entities joined before it, and the one it joins");
+        static_assert(detail::all_name_only<Selected, sources> && detail::names_only<WherePred, sources>() &&
+                          detail::all_name_only<OrderBy, sources>,
+                      "the query names an entity that is not among its sources: the FROM entity and the ones it joins");
+
+        ctx.aliases = detail::assign_aliases(std::type_identity<sources>{}, db);
+
         std::string sql = "SELECT ";
 
         // `selected` is a heterogeneous tuple of SELECT expressions
@@ -396,13 +415,11 @@ private:
                 (append_select(exprs), ...);
             },
             selected);
-        // Resolve the FROM table once; its metadata drives both the clause
-        // itself and the default alias fallback used by column serialization.
         const auto &from_table = db.template get_table<FromEntity>();
         sql += " FROM ";
         sql += detail::quote_table_name(from_table.name);
         sql += " ";
-        sql += detail::table_alias<FromTag>(from_table.name);
+        sql += detail::alias_in<from_source>(ctx, from_table.name);
 
         // Emit JOINs before WHERE so placeholders produced by ON predicates
         // occupy the leading slots in ctx.
@@ -412,7 +429,6 @@ private:
                     auto append_join = [&](const auto &join_node) {
                         using Join = std::remove_cvref_t<decltype(join_node)>;
                         using JoinEntity = typename Join::rhs_entity_type;
-                        using JoinTag = typename Join::tag_type;
                         const auto &join_table = db.template get_table<JoinEntity>();
 
                         sql += " ";
@@ -430,7 +446,7 @@ private:
 
                         sql += detail::quote_table_name(join_table.name);
                         sql += " ";
-                        sql += detail::table_alias<JoinTag>(join_table.name);
+                        sql += detail::alias_in<typename Join::source_type>(ctx, join_table.name);
                         sql += " ON ";
                         sql += serialize_predicate(join_node.on, db, ctx);
                     };

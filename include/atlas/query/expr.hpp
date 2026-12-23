@@ -39,6 +39,7 @@ struct order_by_clause {
     using entity_type = Entity;
     using value_type = T;
     using tag_type = Tag;
+    using source_type = source_from_parts_t<Entity, Tag>;
 
     T Entity::*col;
     bool ascending = true;
