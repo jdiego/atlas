@@ -8,15 +8,33 @@
 // correct SQL function name (COUNT, SUM, AVG, MIN, MAX).
 //
 // count_star_expr is the only node with no ColRef; it represents COUNT(*).
+//
+// The comparison operators turn an aggregate into a predicate for having(), and
+// asc() and desc() into a clause for order_by().
 
 #include <concepts>
+#include <cstdint>
+#include <optional>
 #include <type_traits>
+#include <utility>
 
 #include "atlas/detail/type_utils.hpp"
 #include "atlas/query/comparison.hpp"
 #include "atlas/query/expr.hpp"
+#include "atlas/query/predicate.hpp"
 
 namespace atlas {
+
+namespace detail {
+
+// An aggregate and the direction order_by() sorts it in.
+template <typename Aggregate>
+struct aggregate_order {
+    Aggregate aggregate;
+    bool ascending = true;
+};
+
+} // namespace detail
 
 // ---------------------------------------------------------------------------
 // Aggregate node templates
@@ -26,26 +44,68 @@ namespace atlas {
 template <typename ColRef>
 struct count_expr {
     ColRef col;
+
+    [[nodiscard]] constexpr auto asc() const -> detail::aggregate_order<count_expr> {
+        return {*this, true};
+    }
+    [[nodiscard]] constexpr auto desc() const -> detail::aggregate_order<count_expr> {
+        return {*this, false};
+    }
 };
 template <typename ColRef>
 struct sum_expr {
     ColRef col;
+
+    [[nodiscard]] constexpr auto asc() const -> detail::aggregate_order<sum_expr> {
+        return {*this, true};
+    }
+    [[nodiscard]] constexpr auto desc() const -> detail::aggregate_order<sum_expr> {
+        return {*this, false};
+    }
 };
 template <typename ColRef>
 struct avg_expr {
     ColRef col;
+
+    [[nodiscard]] constexpr auto asc() const -> detail::aggregate_order<avg_expr> {
+        return {*this, true};
+    }
+    [[nodiscard]] constexpr auto desc() const -> detail::aggregate_order<avg_expr> {
+        return {*this, false};
+    }
 };
 template <typename ColRef>
 struct min_expr {
     ColRef col;
+
+    [[nodiscard]] constexpr auto asc() const -> detail::aggregate_order<min_expr> {
+        return {*this, true};
+    }
+    [[nodiscard]] constexpr auto desc() const -> detail::aggregate_order<min_expr> {
+        return {*this, false};
+    }
 };
 template <typename ColRef>
 struct max_expr {
     ColRef col;
+
+    [[nodiscard]] constexpr auto asc() const -> detail::aggregate_order<max_expr> {
+        return {*this, true};
+    }
+    [[nodiscard]] constexpr auto desc() const -> detail::aggregate_order<max_expr> {
+        return {*this, false};
+    }
 };
 
 // COUNT(*) — no column reference.
-struct count_star_expr {};
+struct count_star_expr {
+    [[nodiscard]] constexpr auto asc() const -> detail::aggregate_order<count_star_expr> {
+        return {*this, true};
+    }
+    [[nodiscard]] constexpr auto desc() const -> detail::aggregate_order<count_star_expr> {
+        return {*this, false};
+    }
+};
 
 // ---------------------------------------------------------------------------
 // Concept: is_aggregate
@@ -79,6 +139,71 @@ concept numeric_column = range_checkable_integer<comparison_type_t<Column>> ||
 
 template <typename A>
 concept is_aggregate = detail::is_aggregate_impl<std::remove_cvref_t<A>>::value;
+
+namespace detail {
+
+// ---------------------------------------------------------------------------
+// aggregate_result_t
+// ---------------------------------------------------------------------------
+
+template <typename Aggregate>
+struct aggregate_result;
+
+template <>
+struct aggregate_result<count_star_expr> {
+    using type = std::int64_t;
+};
+
+template <typename Column>
+struct aggregate_result<count_expr<Column>> {
+    using type = std::int64_t;
+};
+
+// PostgreSQL returns NULL from the aggregates below when no row matches. A
+// nullable column adds no second level: a result of NULL has one meaning.
+template <typename Column>
+struct aggregate_result<min_expr<Column>> {
+    using type = std::optional<comparison_type_t<typename Column::value_type>>;
+};
+
+template <typename Column>
+struct aggregate_result<max_expr<Column>> {
+    using type = std::optional<comparison_type_t<typename Column::value_type>>;
+};
+
+template <typename Column>
+struct aggregate_result<sum_expr<Column>> {
+    using summed = comparison_type_t<typename Column::value_type>;
+    using type = std::optional<std::conditional_t<std::integral<summed>, std::int64_t, summed>>;
+};
+
+template <typename Column>
+struct aggregate_result<avg_expr<Column>> {
+    using type = std::optional<double>;
+};
+
+// The C++ type of what an aggregate returns, which is also the type a value is
+// compared with it as.
+template <is_aggregate Aggregate>
+using aggregate_result_t = typename aggregate_result<std::remove_cvref_t<Aggregate>>::type;
+
+// Whether a predicate compares an aggregate. PostgreSQL accepts one in HAVING,
+// where the groups are known, but not in WHERE or ON.
+template <typename Node>
+[[nodiscard]] consteval auto names_aggregate() -> bool {
+    using node = std::remove_cvref_t<Node>;
+    if constexpr (is_aggregate<node>) {
+        return true;
+    } else if constexpr (requires { &node::lhs, &node::rhs; }) {
+        return names_aggregate<decltype(node::lhs)>() || names_aggregate<decltype(node::rhs)>();
+    } else if constexpr (requires { &node::inner; }) {
+        return names_aggregate<decltype(node::inner)>();
+    } else {
+        return false;
+    }
+}
+
+} // namespace detail
 
 // ---------------------------------------------------------------------------
 // Factory: count(member_ptr) — COUNT(col)
@@ -217,6 +342,44 @@ constexpr auto min(column_ref<E, T, Tag> c) -> min_expr<column_ref<E, T, Tag>> {
 template <typename E, typename T, typename Tag>
 constexpr auto max(column_ref<E, T, Tag> c) -> max_expr<column_ref<E, T, Tag>> {
     return {c};
+}
+
+// ---------------------------------------------------------------------------
+// Operators
+// ---------------------------------------------------------------------------
+// count(&Post::id) >= 5
+//
+// The aggregate is always on the left. A value is compared as the aggregate's
+// result type, under the rules in comparison.hpp.
+
+template <is_aggregate Aggregate, typename V>
+[[nodiscard]] constexpr auto operator==(Aggregate aggregate, V &&val) {
+    return detail::compare_as<eq_expr, detail::aggregate_result_t<Aggregate>>(aggregate, std::forward<V>(val));
+}
+
+template <is_aggregate Aggregate, typename V>
+[[nodiscard]] constexpr auto operator!=(Aggregate aggregate, V &&val) {
+    return detail::compare_as<ne_expr, detail::aggregate_result_t<Aggregate>>(aggregate, std::forward<V>(val));
+}
+
+template <is_aggregate Aggregate, typename V>
+[[nodiscard]] constexpr auto operator<(Aggregate aggregate, V &&val) {
+    return detail::compare_as<lt_expr, detail::aggregate_result_t<Aggregate>>(aggregate, std::forward<V>(val));
+}
+
+template <is_aggregate Aggregate, typename V>
+[[nodiscard]] constexpr auto operator<=(Aggregate aggregate, V &&val) {
+    return detail::compare_as<lte_expr, detail::aggregate_result_t<Aggregate>>(aggregate, std::forward<V>(val));
+}
+
+template <is_aggregate Aggregate, typename V>
+[[nodiscard]] constexpr auto operator>(Aggregate aggregate, V &&val) {
+    return detail::compare_as<gt_expr, detail::aggregate_result_t<Aggregate>>(aggregate, std::forward<V>(val));
+}
+
+template <is_aggregate Aggregate, typename V>
+[[nodiscard]] constexpr auto operator>=(Aggregate aggregate, V &&val) {
+    return detail::compare_as<gte_expr, detail::aggregate_result_t<Aggregate>>(aggregate, std::forward<V>(val));
 }
 
 } // namespace atlas

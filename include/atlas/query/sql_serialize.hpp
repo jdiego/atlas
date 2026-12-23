@@ -268,7 +268,7 @@ template <typename AggExpr, typename... Tables>
 // Serialises the right-hand side of a binary predicate.
 //   - literal<T>:              appends param to ctx, returns "$N" placeholder.
 //   - column_ref<Entity,T>:    returns "alias.col_name" (no param appended).
-// Column is the C++ type of the column on the left, which the value must fit.
+// Column is the C++ type of the left-hand side, which the value must fit.
 
 namespace detail {
 
@@ -282,6 +282,26 @@ inline void walk_predicate_rhs(const Rhs &rhs, const Db &db, serialize_context &
         sql += serialize_column_ref(rhs, db, ctx);
     } else {
         static_assert(always_false<R>, "walk_predicate_rhs: unsupported RHS type in predicate");
+    }
+}
+
+// The left-hand side of a comparison: a column or an aggregate.
+template <typename Lhs>
+struct compared_type {
+    using type = typename Lhs::value_type;
+};
+
+template <is_aggregate Lhs>
+struct compared_type<Lhs> {
+    using type = aggregate_result_t<Lhs>;
+};
+
+template <typename Lhs, typename Db>
+[[nodiscard]] auto serialize_lhs(const Lhs &lhs, const Db &db, serialize_context &ctx) -> std::string {
+    if constexpr (is_aggregate<Lhs>) {
+        return serialize_aggregate(lhs, db, ctx);
+    } else {
+        return serialize_column_ref(lhs, db, ctx);
     }
 }
 
@@ -312,9 +332,9 @@ inline void walk_predicate(const Predicate &pred, const Db &db, serialize_contex
     static_assert(is_predicate<Pred>, "walk_predicate: unsupported predicate type");
 
     if constexpr (is_comparison_predicate<Pred>) {
-        sql += serialize_column_ref(pred.lhs, db, ctx);
+        sql += serialize_lhs(pred.lhs, db, ctx);
         sql += comparison_operator<Pred>();
-        walk_predicate_rhs<typename decltype(pred.lhs)::value_type>(pred.rhs, db, ctx, sql);
+        walk_predicate_rhs<typename compared_type<decltype(pred.lhs)>::type>(pred.rhs, db, ctx, sql);
     } else if constexpr (is_null_check<Pred>) {
         sql += serialize_column_ref(pred.col, db, ctx);
         sql += is_specialization_of<is_null_expr, Pred> ? " IS NULL" : " IS NOT NULL";

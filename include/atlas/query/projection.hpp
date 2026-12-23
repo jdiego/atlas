@@ -15,7 +15,6 @@
 #include "atlas/schema/type_traits.hpp"
 
 #include <concepts>
-#include <cstdint>
 #include <optional>
 #include <tuple>
 #include <type_traits>
@@ -42,37 +41,9 @@ struct expression_result<all_columns_t<Source>> {
     using type = typename all_columns_t<Source>::entity_type;
 };
 
-template <>
-struct expression_result<count_star_expr> {
-    using type = std::int64_t;
-};
-
-template <typename Column>
-struct expression_result<count_expr<Column>> {
-    using type = std::int64_t;
-};
-
-// PostgreSQL returns NULL from the aggregates below when no row matches. A
-// nullable column adds no second level: a result of NULL has one meaning.
-template <typename Column>
-struct expression_result<min_expr<Column>> {
-    using type = std::optional<comparison_type_t<typename Column::value_type>>;
-};
-
-template <typename Column>
-struct expression_result<max_expr<Column>> {
-    using type = std::optional<comparison_type_t<typename Column::value_type>>;
-};
-
-template <typename Column>
-struct expression_result<sum_expr<Column>> {
-    using summed = comparison_type_t<typename Column::value_type>;
-    using type = std::optional<std::conditional_t<std::integral<summed>, std::int64_t, summed>>;
-};
-
-template <typename Column>
-struct expression_result<avg_expr<Column>> {
-    using type = std::optional<double>;
+template <is_aggregate Aggregate>
+struct expression_result<Aggregate> {
+    using type = aggregate_result_t<Aggregate>;
 };
 
 // The C++ type of one expression.
@@ -195,61 +166,68 @@ inline constexpr bool mixes_aggregates_v = mixes_aggregates<Selected>::value;
 // returns_compared_columns
 // ---------------------------------------------------------------------------
 
-// Whether an expression returns a column as it is. An aggregate does not: SUM of
-// a smallint and of an integer are both bigint, so its type would not show that
-// the column's changed.
-template <typename Expression, typename Column>
-[[nodiscard]] constexpr auto returns_column(const Expression &expression, const Column &column) -> bool {
-    if constexpr (is_all_columns_v<Expression>) {
-        return std::same_as<typename Expression::source_type, typename Column::source_type>;
-    } else if constexpr (std::same_as<Expression, Column>) {
-        return expression.ptr == column.ptr;
-    } else {
+// Whether an expression returns Operand, a column or an aggregate, as it is. An
+// aggregate does not return its column: SUM of a smallint and of an integer are
+// both bigint, so its type would not show that the column's changed.
+template <typename Expression, typename Operand>
+[[nodiscard]] constexpr auto returns_operand(const Expression &expression, const Operand &operand) -> bool {
+    if constexpr (is_all_columns_v<Expression> && is_column_ref<Operand>) {
+        return std::same_as<typename Expression::source_type, typename Operand::source_type>;
+    } else if constexpr (!std::same_as<Expression, Operand>) {
         return false;
+    } else if constexpr (is_column_ref<Operand>) {
+        return expression.ptr == operand.ptr;
+    } else if constexpr (!std::same_as<Operand, count_star_expr>) {
+        return expression.col.ptr == operand.col.ptr;
+    } else {
+        return true;
     }
 }
 
 template <typename Selected, typename Predicate>
-[[nodiscard]] constexpr auto returns_columns_of(const Selected &selected, const Predicate &predicate) -> bool {
-    static_assert(is_predicate<Predicate>, "returns_columns_of: unsupported predicate type");
+[[nodiscard]] constexpr auto returns_operands_of(const Selected &selected, const Predicate &predicate) -> bool {
+    static_assert(is_predicate<Predicate>, "returns_operands_of: unsupported predicate type");
 
-    const auto returned = [&selected](const auto &column) {
-        return std::apply([&column](const auto &...expressions) { return (returns_column(expressions, column) || ...); },
-                          selected);
+    const auto returned = [&selected](const auto &operand) {
+        return std::apply(
+            [&operand](const auto &...expressions) { return (returns_operand(expressions, operand) || ...); },
+            selected);
     };
 
     if constexpr (is_comparison_predicate<Predicate>) {
-        // Comparing two columns sends no parameter.
+        // Comparing with another column sends no parameter.
         return is_column_ref<decltype(predicate.rhs)> || returned(predicate.lhs);
     } else if constexpr (is_null_check<Predicate>) {
         return true;
     } else if constexpr (is_in_predicate<Predicate>) {
         return returned(predicate.col);
     } else if constexpr (is_binary_logical_predicate<Predicate>) {
-        return returns_columns_of(selected, predicate.lhs) && returns_columns_of(selected, predicate.rhs);
+        return returns_operands_of(selected, predicate.lhs) && returns_operands_of(selected, predicate.rhs);
     } else if constexpr (is_not_predicate<Predicate>) {
-        return returns_columns_of(selected, predicate.inner);
+        return returns_operands_of(selected, predicate.inner);
     } else {
-        static_assert(always_false<Predicate>, "returns_columns_of: unhandled predicate type");
+        static_assert(always_false<Predicate>, "returns_operands_of: unhandled predicate type");
     }
 }
 
-// Whether a query returns every column that a parameter is compared with, in
-// where() or in an ON predicate. Only
-// then may its statement be prepared and kept: when such a column changes type,
-// so does the result, and PostgreSQL rejects the statement. Otherwise it would
-// convert the value to the old type without an error. LIMIT and OFFSET are not
-// compared with a column.
+// Whether a query returns every column and aggregate that a parameter is compared
+// with, in where(), an ON predicate or having(). Only then may its statement be
+// prepared and kept: when such a column changes type, so does the result, and
+// PostgreSQL rejects the statement. Otherwise it would convert the value to the
+// old type without an error. LIMIT and OFFSET are not compared with a column.
 template <typename Query>
 [[nodiscard]] auto returns_compared_columns(const Query &query) -> bool {
-    const auto returned_by_joins = std::apply(
-        [&query](const auto &...joins) { return (returns_columns_of(query.selected, joins.on) && ...); }, query.joins);
+    const auto returned_by = [&query]<typename Predicate>(const Predicate &predicate) {
+        if constexpr (std::same_as<Predicate, std::monostate>) {
+            return true;
+        } else {
+            return returns_operands_of(query.selected, predicate);
+        }
+    };
+    const auto returned_by_joins =
+        std::apply([&](const auto &...joins) { return (returned_by(joins.on) && ...); }, query.joins);
 
-    if constexpr (std::same_as<decltype(Query::where_pred), std::monostate>) {
-        return returned_by_joins;
-    } else {
-        return returned_by_joins && returns_columns_of(query.selected, query.where_pred);
-    }
+    return returned_by_joins && returned_by(query.where_pred) && returned_by(query.having_pred);
 }
 
 } // namespace atlas::detail

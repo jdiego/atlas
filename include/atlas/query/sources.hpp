@@ -82,6 +82,8 @@ template <typename Node, typename Sources>
         return names_only<decltype(Node::inner), Sources>();
     } else if constexpr (requires { &Node::col; }) {
         return names_only<decltype(Node::col), Sources>();
+    } else if constexpr (requires { &Node::aggregate; }) {
+        return names_only<decltype(Node::aggregate), Sources>();
     } else {
         // A literal, COUNT(*), or no predicate at all.
         return true;

@@ -24,7 +24,8 @@ namespace atlas {
 
 // ---------------------------------------------------------------------------
 // Leaf comparison nodes
-// ColRef is always column_ref<Entity, T>; Rhs is literal<V> or column_ref.
+// ColRef is a column_ref<Entity, T> or, in the six comparisons, an aggregate;
+// Rhs is literal<V> or column_ref.
 // ---------------------------------------------------------------------------
 
 template <typename ColRef, typename Rhs>
@@ -239,10 +240,17 @@ concept is_binary_logical_predicate = detail::is_binary_logical_predicate_impl<s
 
 namespace detail {
 
+// The node for "lhs <op> value", where the value follows the rules of a column
+// whose C++ type is Compared.
+template <template <typename, typename> typename Expr, typename Compared, typename Lhs, typename V>
+[[nodiscard]] constexpr auto compare_as(Lhs lhs, V &&val) {
+    using Rhs = decltype(make_operand<Compared>(std::forward<V>(val)));
+    return Expr<Lhs, Rhs>{lhs, make_operand<Compared>(std::forward<V>(val))};
+}
+
 template <template <typename, typename> typename Expr, typename E, typename T, typename Tag, typename V>
 [[nodiscard]] constexpr auto compare(atlas::column_ref<E, T, Tag> col, V &&val) {
-    using Rhs = decltype(make_operand<T>(std::forward<V>(val)));
-    return Expr<atlas::column_ref<E, T, Tag>, Rhs>{col, make_operand<T>(std::forward<V>(val))};
+    return compare_as<Expr, T>(col, std::forward<V>(val));
 }
 
 } // namespace detail
@@ -563,8 +571,9 @@ constexpr auto column_ref<Entity, T, Tag>::in(std::initializer_list<V> values) c
 
 namespace detail {
 
-// The predicate a query holds after .where(added). std::monostate means it had
-// none; otherwise both must hold, so a repeated .where() narrows the query.
+// The predicate a query holds after .where(added) or .having(added).
+// std::monostate means it had none; otherwise both must hold, so a repeated call
+// narrows the query.
 template <typename Existing, typename Added>
 [[nodiscard]] constexpr auto combine_predicates(Existing &&existing, Added &&added) {
     if constexpr (std::is_same_v<std::remove_cvref_t<Existing>, std::monostate>) {
