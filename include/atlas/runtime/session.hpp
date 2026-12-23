@@ -218,6 +218,14 @@ public:
         return detail::start_entity_select<First, Rest...>(*this);
     }
 
+    // Starts a query for a view, whose rows are filled from its binding. See
+    // atlas/query/view.hpp, entity_select and select_without_from.
+    template <mapped_view View>
+        requires(!mapped_entity<View>)
+    [[nodiscard]] auto select() {
+        return detail::start_view_select<View>(*this);
+    }
+
     // Starts a query for columns and aggregates. One expression gives rows of its
     // type, several give a std::tuple. See entity_select and select_without_from.
     template<typename... Expressions>
@@ -243,7 +251,7 @@ public:
 
 private:
     friend class session_transaction;
-    template <mapped_entity, typename, typename, from_origin>
+    template <mapped_entity, typename, typename, from_origin, typename>
     friend class entity_select;
     template<mapped_entity, typename, typename, statement_scope>
     friend class entity_update;
@@ -322,6 +330,14 @@ public:
         return detail::start_entity_select<First, Rest...>(*this);
     }
 
+    // Starts a query for a view, whose rows are filled from its binding. See
+    // atlas/query/view.hpp, entity_select and select_without_from.
+    template <mapped_view View>
+        requires(!mapped_entity<View>)
+    [[nodiscard]] auto select() {
+        return detail::start_view_select<View>(*this);
+    }
+
     // Starts a query for columns and aggregates. One expression gives rows of its
     // type, several give a std::tuple. See entity_select and select_without_from.
     template<typename... Expressions>
@@ -370,7 +386,7 @@ public:
 
 private:
     friend class session;
-    template <mapped_entity, typename, typename, from_origin>
+    template <mapped_entity, typename, typename, from_origin, typename>
     friend class entity_select;
     template<mapped_entity, typename, typename, statement_scope>
     friend class entity_update;

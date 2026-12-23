@@ -5,6 +5,7 @@
 #include "atlas/postgres/sql_command.hpp"
 #include "atlas/query/projection.hpp"
 #include "atlas/query/select.hpp"
+#include "atlas/query/view.hpp"
 #include "atlas/runtime/statement_reuse.hpp"
 #include "atlas/schema/mapping.hpp"
 
@@ -88,33 +89,66 @@ template <typename LeftJoined, typename... Expressions, std::size_t... Positions
     return std::tuple<selected_type_t<Expressions, LeftJoined>...>{std::move(*std::get<Positions>(values))...};
 }
 
-// Reads a row of a query that selects Selected, a std::tuple of expressions.
+// How a query that selects Selected, a std::tuple of expressions, reads its rows.
 template <typename Selected, typename LeftJoined>
-[[nodiscard]] auto read_row(const pg::result &result, std::size_t row)
-    -> std::expected<row_type_t<Selected, LeftJoined>, pg::error> {
-    if constexpr (std::tuple_size_v<Selected> == 1) {
-        return read_expression<std::tuple_element_t<0, Selected>, LeftJoined>(result, row, 0);
-    } else {
-        return read_expressions<LeftJoined>(result, row, std::type_identity<Selected>{},
-                                            std::make_index_sequence<std::tuple_size_v<Selected>>{});
+struct expression_rows {
+    using row_type = row_type_t<Selected, LeftJoined>;
+
+    [[nodiscard]] static auto read(const pg::result &result, std::size_t row) -> std::expected<row_type, pg::error> {
+        if constexpr (std::tuple_size_v<Selected> == 1) {
+            return read_expression<std::tuple_element_t<0, Selected>, LeftJoined>(result, row, 0);
+        } else {
+            return read_expressions<LeftJoined>(result, row, std::type_identity<Selected>{},
+                                                std::make_index_sequence<std::tuple_size_v<Selected>>{});
+        }
     }
-}
+};
+
+// How a query that selects a view reads its rows: the column of each field is
+// its position in the binding.
+template <typename View, typename LeftJoined>
+struct view_rows {
+    using row_type = View;
+
+    [[nodiscard]] static auto read(const pg::result &result, std::size_t row) -> std::expected<View, pg::error> {
+        View view{};
+        std::optional<pg::error> failure;
+        std::size_t next_column = 0;
+
+        const auto read_field = [&]<typename Field>(const Field &field) {
+            auto value =
+                decode_cell<selected_type_t<typename Field::expression_type, LeftJoined>>(result, row, next_column++);
+            if (!value) {
+                failure = std::move(value.error());
+                return false;
+            }
+            view.*field.member = std::move(*value);
+            return true;
+        };
+        std::apply([&](const auto &...fields) { (void)(read_field(fields) && ...); }, view_of<View>().fields);
+
+        if (failure) {
+            return std::unexpected(std::move(*failure));
+        }
+        return view;
+    }
+};
 
 // These take the pending result by value, so a terminal's awaitable owns its
-// SQL and parameters and does not refer to the query that produced them.
+// SQL and parameters and does not refer to the query that produced them. Rows is
+// expression_rows or view_rows.
 
-template <typename Selected, typename LeftJoined>
-[[nodiscard]] auto read_all(pg_awaitable<pg::result> pending)
-    -> pg_awaitable<std::vector<row_type_t<Selected, LeftJoined>>> {
+template <typename Rows>
+[[nodiscard]] auto read_all(pg_awaitable<pg::result> pending) -> pg_awaitable<std::vector<typename Rows::row_type>> {
     auto result = co_await std::move(pending);
     if (!result) {
         co_return std::unexpected(result.error());
     }
 
-    std::vector<row_type_t<Selected, LeftJoined>> values;
+    std::vector<typename Rows::row_type> values;
     values.reserve(result->rows());
     for (std::size_t row = 0; row < result->rows(); ++row) {
-        auto value = read_row<Selected, LeftJoined>(*result, row);
+        auto value = Rows::read(*result, row);
         if (!value) {
             co_return std::unexpected(value.error());
         }
@@ -123,26 +157,26 @@ template <typename Selected, typename LeftJoined>
     co_return std::move(values);
 }
 
-template <typename Selected, typename LeftJoined>
+template <typename Rows>
 [[nodiscard]] auto read_first(pg_awaitable<pg::result> pending)
-    -> pg_awaitable<std::optional<row_type_t<Selected, LeftJoined>>> {
+    -> pg_awaitable<std::optional<typename Rows::row_type>> {
     auto result = co_await std::move(pending);
     if (!result) {
         co_return std::unexpected(result.error());
     }
     if (result->rows() == 0) {
-        co_return std::optional<row_type_t<Selected, LeftJoined>>{};
+        co_return std::optional<typename Rows::row_type>{};
     }
 
-    auto value = read_row<Selected, LeftJoined>(*result, 0);
+    auto value = Rows::read(*result, 0);
     if (!value) {
         co_return std::unexpected(value.error());
     }
-    co_return std::optional<row_type_t<Selected, LeftJoined>>{std::in_place, std::move(*value)};
+    co_return std::optional<typename Rows::row_type>{std::in_place, std::move(*value)};
 }
 
-template <typename Selected, typename LeftJoined>
-[[nodiscard]] auto read_one(pg_awaitable<pg::result> pending) -> pg_awaitable<row_type_t<Selected, LeftJoined>> {
+template <typename Rows>
+[[nodiscard]] auto read_one(pg_awaitable<pg::result> pending) -> pg_awaitable<typename Rows::row_type> {
     auto result = co_await std::move(pending);
     if (!result) {
         co_return std::unexpected(result.error());
@@ -154,15 +188,17 @@ template <typename Selected, typename LeftJoined>
         co_return std::unexpected(pg::error{"one() matched more than one row", pg::errc::multiple_rows});
     }
 
-    auto value = read_row<Selected, LeftJoined>(*result, 0);
+    auto value = Rows::read(*result, 0);
     if (!value) {
         co_return std::unexpected(value.error());
     }
     co_return std::move(*value);
 }
 
-// Binds a query to its owner, with Source as the FROM source.
-template <typename Source, from_origin Origin = from_origin::chosen, typename Owner, typename Query>
+// Binds a query to its owner, with Source as the FROM source. Its rows are of type
+// View or, when that is void, of the types of the selected expressions.
+template <typename Source, from_origin Origin = from_origin::chosen, typename View = void, typename Owner,
+          typename Query>
 [[nodiscard]] auto select_from(Owner &owner, Query query);
 
 // The schema a query over Sources is rendered against. An entity that is a source
@@ -175,29 +211,33 @@ template <typename... Sources>
 } // namespace detail
 
 // A query bound to the session or transaction that runs it. Entity is its FROM
-// entity. Create one with select<Entity>(), select<E1, E2, ...>() or
-// select(expressions...) on either.
+// entity. Create one with select<Entity>(), select<E1, E2, ...>(), select<View>()
+// or select(expressions...) on either.
 //
 // A row is what the query selects: a whole entity, the value of a single
-// expression, or a std::tuple of the values of several. A column or entity that
-// a left join brought in is a std::optional, empty when the join found no row.
+// expression, a std::tuple of the values of several, or a View. A column or
+// entity that a left join brought in is a std::optional, empty when the join
+// found no row.
 //
 // Nothing is sent until the awaitable returned by all(), first() or one() is
 // awaited. That awaitable may outlive this object, but not its owner.
-template <mapped_entity Entity, typename Owner, typename Query, from_origin Origin = from_origin::chosen>
+template <mapped_entity Entity, typename Owner, typename Query, from_origin Origin = from_origin::chosen,
+          typename View = void>
 class entity_select {
     using Selected = decltype(Query::selected);
     using LeftJoined = typename Query::left_joined_sources;
-    using Row = detail::row_type_t<Selected, LeftJoined>;
+    using Rows = std::conditional_t<std::is_void_v<View>, detail::expression_rows<Selected, LeftJoined>,
+                                    detail::view_rows<View, LeftJoined>>;
+    using Row = typename Rows::row_type;
 
 public:
     // Reads from Source instead of the entity the selected expressions name,
     // which then has to be joined.
     template <mapped_source Source>
     [[nodiscard]] auto from() && {
-        static_assert(Origin == from_origin::inferred,
-                      "from<>() must directly follow select(expressions...); select<E1, E2, ...>() reads from E1");
-        return detail::select_from<Source>(*owner_, std::move(query_));
+        static_assert(Origin == from_origin::inferred, "from<>() must directly follow select(expressions...) or "
+                                                       "select<View>(); select<E1, E2, ...>() reads from E1");
+        return detail::select_from<Source, from_origin::chosen, View>(*owner_, std::move(query_));
     }
 
     // Keeps the pairs of rows that satisfy the predicate. It may name the FROM
@@ -272,14 +312,14 @@ public:
 
     // Every matching row.
     [[nodiscard]] auto all() && -> pg_awaitable<std::vector<Row>> {
-        return detail::read_all<Selected, LeftJoined>(run());
+        return detail::read_all<Rows>(run());
     }
 
     // The first matching row, if there is one. Without order_by(), which row
     // comes first is up to PostgreSQL.
     [[nodiscard]] auto first() && -> pg_awaitable<std::optional<Row>> {
         read_at_most(1);
-        return detail::read_first<Selected, LeftJoined>(run());
+        return detail::read_first<Rows>(run());
     }
 
     // The only matching row: errc::not_found when there is none, and
@@ -287,21 +327,22 @@ public:
     [[nodiscard]] auto one() && -> pg_awaitable<Row> {
         // A second row is enough to know that the match is not unique.
         read_at_most(2);
-        return detail::read_one<Selected, LeftJoined>(run());
+        return detail::read_one<Rows>(run());
     }
 
 private:
     friend Owner;
-    template <mapped_entity, typename, typename, from_origin>
+    template <mapped_entity, typename, typename, from_origin, typename>
     friend class entity_select;
-    template <typename Source, from_origin AnyOrigin, typename AnyOwner, typename AnyQuery>
+    template <typename Source, from_origin AnyOrigin, typename AnyView, typename AnyOwner, typename AnyQuery>
     friend auto detail::select_from(AnyOwner &owner, AnyQuery query);
 
     entity_select(Owner &owner, Query query) : owner_{&owner}, query_{std::move(query)} {
     }
 
-    template<typename NewQuery>
-    [[nodiscard]] auto rebind(NewQuery query) const -> entity_select<Entity, Owner, NewQuery> {
+    template <typename NewQuery>
+    [[nodiscard]] auto rebind(NewQuery query) const
+        -> entity_select<Entity, Owner, NewQuery, from_origin::chosen, View> {
         return {*owner_, std::move(query)};
     }
 
@@ -312,6 +353,9 @@ private:
     [[nodiscard]] auto run() const -> pg_awaitable<pg::result> {
         static_assert(!detail::mixes_aggregates_v<Selected> || std::tuple_size_v<decltype(Query::group_cols)> != 0,
                       "a query without group_by() cannot select both an aggregate and a plain column or entity");
+        if constexpr (!std::is_void_v<View>) {
+            detail::check_field_types<View, LeftJoined>();
+        }
         const auto reuse = detail::returns_compared_columns(query_) ? detail::statement_reuse::cached
                                                                     : detail::statement_reuse::never;
         return owner_->run(query_.to_command(detail::schema_of(std::type_identity<typename Query::sources>{})), reuse);
@@ -324,12 +368,12 @@ private:
 // A query whose expressions do not name exactly one entity: count() names none,
 // and columns of two entities name both. from() chooses the table to read;
 // nothing else compiles before it.
-template<typename Owner, typename Query>
+template <typename Owner, typename Query, typename View = void>
 class select_without_from {
 public:
     template <mapped_source Source>
     [[nodiscard]] auto from() && {
-        return detail::select_from<Source>(*owner_, std::move(query_));
+        return detail::select_from<Source, from_origin::chosen, View>(*owner_, std::move(query_));
     }
 
     template <typename Source, typename... Args>
@@ -393,31 +437,45 @@ private:
 
 namespace detail {
 
-template <typename Source, from_origin Origin, typename Owner, typename Query>
+template <typename Source, from_origin Origin, typename View, typename Owner, typename Query>
 auto select_from(Owner &owner, Query query) {
     auto from_source = std::move(query).template from<Source>();
-    return entity_select<source_entity_t<Source>, Owner, decltype(from_source), Origin>{owner, std::move(from_source)};
+    return entity_select<source_entity_t<Source>, Owner, decltype(from_source), Origin, View>{owner,
+                                                                                              std::move(from_source)};
 }
 
 // Starts the query of select<First, Rest...>(), which reads from First.
 template <typename First, typename... Rest, typename Owner>
 [[nodiscard]] auto start_entity_select(Owner &owner) {
+    static_assert(!mapped_view<First> && (!mapped_view<Rest> && ...),
+                  "a type cannot be both a mapped entity and a view");
     static_assert(!has_repeated_source<std::tuple<canonical_source_t<First>, canonical_source_t<Rest>...>>,
                   "select<E1, E2, ...>() names the same entity twice: tell its instances apart with table_instance");
     return select_from<First>(owner, atlas::select(atlas::all<First>(), atlas::all<Rest>()...));
 }
 
-// Starts the query of select(expressions...), with the FROM source already set
-// when the expressions name exactly one. from<>() can still replace it.
-template<typename Owner, typename... Expressions>
-[[nodiscard]] auto start_select(Owner &owner, Expressions &&...expressions) {
-    auto query = atlas::select(std::forward<Expressions>(expressions)...);
+// Binds a query to its owner, with the FROM source already set when the selected
+// expressions name exactly one. from<>() can still replace it.
+template <typename View = void, typename Owner, typename Query>
+[[nodiscard]] auto infer_from(Owner &owner, Query query) {
     using Source = sole_source_t<decltype(query.selected)>;
     if constexpr (std::is_void_v<Source>) {
-        return select_without_from<Owner, decltype(query)>{owner, std::move(query)};
+        return select_without_from<Owner, Query, View>{owner, std::move(query)};
     } else {
-        return select_from<Source, from_origin::inferred>(owner, std::move(query));
+        return select_from<Source, from_origin::inferred, View>(owner, std::move(query));
     }
+}
+
+// Starts the query of select(expressions...).
+template <typename Owner, typename... Expressions>
+[[nodiscard]] auto start_select(Owner &owner, Expressions &&...expressions) {
+    return infer_from(owner, atlas::select(std::forward<Expressions>(expressions)...));
+}
+
+// Starts the query of select<View>().
+template <typename View, typename Owner>
+[[nodiscard]] auto start_view_select(Owner &owner) {
+    return infer_from<std::remove_cvref_t<View>>(owner, select_view<View>());
 }
 
 } // namespace detail

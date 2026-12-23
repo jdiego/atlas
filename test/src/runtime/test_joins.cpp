@@ -354,6 +354,12 @@ ut::suite<"runtime/joins/integration"> runtime_joins_integration_suite = [] {
             expect(entities.has_value() >> fatal);
             expect(*entities == std::vector<std::tuple<Article, Author>>{
                                     {first_article, ana}, {second_article, ana}, {third_article, bia}});
+            auto no_entities = co_await db.template select<Article, Author>()
+                                   .template inner_join<Author>(by_author())
+                                   .where(col(&Author::name) == "Caio")
+                                   .all();
+            expect(no_entities.has_value() >> fatal);
+            expect(no_entities->empty());
 
             // An entity between columns: each expression reads its own cells.
             auto between = co_await db.select(&Article::title, atlas::all<Author>(), &Article::weight)
