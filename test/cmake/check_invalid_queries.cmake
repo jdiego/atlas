@@ -53,5 +53,6 @@ expect_rejected(from_after_join "from<>() must directly follow select(expression
 expect_rejected(from_after_entities "from<>() must directly follow select(expressions...)")
 expect_rejected(join_on_an_aggregate "is_predicate")
 expect_rejected(unsupported_expression "select() accepts columns, aggregates, or all<Entity>()")
+expect_rejected(entity_selected_twice "names the same entity twice")
 
 report_cases()

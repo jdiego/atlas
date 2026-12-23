@@ -622,9 +622,8 @@ constexpr auto select_all() {
      * Pitfalls:
      *   - Not emitted as a raw SQL '*'. Explicit column expansion keeps
      *     serialization type-aware and preserves deterministic column order.
-     *   - Calling .from<Other>() afterwards rebinds FromEntity but leaves
-     *     all_columns_t<Entity> in the SELECT list, so to_sql() will still
-     *     expand Entity's columns. Don't do that.
+     *   - Calling .from<Other>() afterwards replaces the FROM entity, so
+     *     Entity then has to be joined or the query does not compile.
      */
     using SourceT = detail::qualify_source_t<Source, Tag>;
     using Entity = detail::source_entity_t<SourceT>;

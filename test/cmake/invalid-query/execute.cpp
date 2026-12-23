@@ -31,6 +31,7 @@
 #define from_after_entities 21
 #define join_on_an_aggregate 22
 #define unsupported_expression 23
+#define entity_selected_twice 24
 
 namespace fixture {
 
@@ -137,6 +138,8 @@ using second_user = atlas::table_instance<User, second_tag>;
     (void)db.select(&User::id).inner_join<Post>(atlas::count(&Post::id)).all();
 #elif ATLAS_CASE == unsupported_expression
     (void)db.select(5).from<User>().all();
+#elif ATLAS_CASE == entity_selected_twice
+    (void)db.select<User, User>().all();
 #endif
 }
 

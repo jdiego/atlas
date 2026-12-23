@@ -368,6 +368,8 @@ auto select_from(Owner &owner, Query query) {
 // Starts the query of select<First, Rest...>(), which reads from First.
 template <typename First, typename... Rest, typename Owner>
 [[nodiscard]] auto start_entity_select(Owner &owner) {
+    static_assert(!has_repeated_source<std::tuple<canonical_source_t<First>, canonical_source_t<Rest>...>>,
+                  "select<E1, E2, ...>() names the same entity twice: tell its instances apart with table_instance");
     return select_from<First>(owner, atlas::select(atlas::all<First>(), atlas::all<Rest>()...));
 }
 

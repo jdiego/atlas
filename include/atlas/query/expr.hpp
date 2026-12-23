@@ -216,7 +216,7 @@ constexpr auto col(T Entity::*ptr) -> column_ref<Entity, T> {
 //
 // The Tag is a user-defined empty type that carries instance identity
 // through the AST. Serialisation uses Tag::alias if defined, otherwise
-// falls back to the default first-letter-of-table-name scheme.
+// the first letter of the table name, numbered when another source has it.
 template <typename Tag, typename Entity, typename T>
     requires(!detail::is_table_instance_v<Tag>)
 constexpr auto col(T Entity::*ptr) -> column_ref<Entity, T, Tag> {
