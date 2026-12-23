@@ -2,7 +2,7 @@
 
 Atlas is a modern C++26 ORM and asynchronous PostgreSQL client built around plain entities, external compile-time mappings, and an explicit Data Mapper runtime.
 
-The project is under active development. The available ORM surface covers mapping, common PostgreSQL codecs, primary-key CRUD, typed queries, projections, and totals over one entity, connection pooling, and explicit RAII transactions.
+The project is under active development. The available ORM surface covers mapping, common PostgreSQL codecs, primary-key CRUD, typed queries with joins, projections, and totals, connection pooling, and explicit RAII transactions.
 
 > Plain objects in the domain, static metadata at the boundary, explicit state at runtime.
 
@@ -187,7 +187,7 @@ Any other comparison does not compile. `like()` requires a text column: `std::st
 
 Without `order_by()`, PostgreSQL decides which row comes first. A row that cannot be decoded fails the whole read with `pg::errc::decoding_failure`; Atlas never returns part of a result.
 
-Values in predicates are sent as PostgreSQL parameters, like CRUD values. A query that uses an unmapped member returns `pg::errc::mapping_failure`, and one that uses another entity does not compile.
+Values in predicates are sent as PostgreSQL parameters, like CRUD values. A query that uses an unmapped member returns `pg::errc::mapping_failure`, and one that names an entity it neither reads from nor joins does not compile.
 
 ### Selecting columns and totals
 
@@ -202,12 +202,12 @@ auto newest = co_await db.select(atlas::max(&app::User::id)).one(); // std::opti
 auto users = co_await db.select(atlas::count()).from<app::User>().one(); // std::int64_t
 ```
 
-The table comes from the columns. `count()` names none, so on its own it needs `.from<Entity>()`. Everything else works as for whole entities, on a session and on a transaction handle.
+The table comes from the columns. `count()` names none, so on its own it needs `.from<Entity>()`, which must come right after `select()`. Everything else works as for whole entities, on a session and on a transaction handle.
 
 | Expression | Type |
 | --- | --- |
 | `&Entity::member` or `atlas::col(&Entity::member)` | the member's type |
-| `atlas::all<Entity>()`, alone | `Entity` |
+| `atlas::all<Entity>()` | `Entity` |
 | `count()`, `count(column)` | `std::int64_t` |
 | `min(column)`, `max(column)` | `std::optional<T>`, also when the column is already optional |
 | `sum(column)` | `std::optional` of `std::int64_t`, `float`, or `double`, for an integer, `float`, or `double` column |
@@ -216,6 +216,45 @@ The table comes from the columns. `count()` names none, so on its own it needs `
 `min`, `max`, `sum`, and `avg` are empty when no row matches or every value is NULL. `count(column)` skips NULLs, and `count()` counts every row; both are zero when no row matches. `sum` and `avg` require a numeric column, and a sum that does not fit `std::int64_t` returns `pg::errc::decoding_failure`. `min` and `max` need a column type that PostgreSQL can compare that way: `bool`, for example, compiles but the server rejects it. Totals cover the whole filtered result, so selecting an aggregate together with a plain column does not compile, and the server rejects `order_by()` on them.
 
 `first()` keeps a missing row apart from a NULL value: on a nullable column it returns `std::optional<std::optional<T>>`, whose outer level is empty when no row matches.
+
+### Joining tables
+
+`inner_join` and `left_join` add a table to the query. Columns of any joined table can then be selected, filtered, and ordered by. The examples use a `Post` with an `author_id`:
+
+```cpp
+auto titles = co_await db.select(&app::Post::title, &app::User::name)
+                  .from<app::Post>()
+                  .inner_join<app::User>(atlas::col(&app::Post::author_id) == atlas::col(&app::User::id))
+                  .order_by(atlas::col(&app::Post::id).desc())
+                  .all(); // std::vector<std::tuple<std::string, std::string>>
+```
+
+`select<E1, E2, ...>()` returns whole entities and reads from the first one. `atlas::all<Entity>()` does the same inside a list of expressions:
+
+```cpp
+auto users = co_await db.select<app::User, app::Post>()
+                 .left_join<app::Post>(atlas::col(&app::Post::author_id) == atlas::col(&app::User::id))
+                 .all(); // std::vector<std::tuple<app::User, std::optional<app::Post>>>
+```
+
+- **FROM.** `.from<Entity>()` is required when the expressions name several entities. When they name one, the query reads from it; `.from<Other>()` right after `select()` reads from another table instead, and the named one must then be joined.
+- **Left joins.** A column or entity that `left_join` brings in is a `std::optional`, empty when no row matches. A column that is already optional keeps its type, so a NULL and a missing row look the same. An entity is missing when its primary key is NULL or, if it has none, when all its columns are.
+- **ON conditions.** They accept the predicates `where()` does, and may name the table being joined, the ones joined before it, and the FROM table.
+
+To join a table with itself, name one of its instances with a tag. The tag's `alias` is optional:
+
+```cpp
+struct as_manager {
+    static constexpr std::string_view alias = "manager";
+};
+using Manager = atlas::table_instance<app::Employee, as_manager>;
+
+auto staff = co_await db.select<app::Employee, Manager>()
+                 .left_join<Manager>(atlas::col<Manager>(&app::Employee::id) == atlas::col(&app::Employee::manager_id))
+                 .all(); // std::vector<std::tuple<app::Employee, std::optional<app::Employee>>>
+```
+
+In the SQL, a table without such an alias gets the first letter of its name, with a number when another table of the query already has it.
 
 ### Updating and removing many rows
 
@@ -260,7 +299,7 @@ PostgreSQL fixes the types of a statement when it prepares it, so a schema chang
 
 `update<Entity>()` and `remove<Entity>()` without arguments are not kept. They return no columns, so PostgreSQL could not detect that a kept one is out of date, and might round or shift the values it writes.
 
-A `select()` whose filter compares a value with a column it does not return is not kept either, for the same reason: `select(&app::User::name).where(atlas::col(&app::User::active) == true)` is parsed on every call, and also returning `&app::User::active` lets it be kept. An aggregate over a column does not count as returning it.
+A `select()` that compares a value with a column it does not return, in `where()` or in an `ON` condition, is not kept either, for the same reason: `select(&app::User::name).where(atlas::col(&app::User::active) == true)` is parsed on every call, and also returning `&app::User::active` lets it be kept. An aggregate over a column does not count as returning it.
 
 `execute()` with your own SQL does not use the cache. `execute_prepared()` does, and takes the same arguments. Return the columns that its parameters are written to or compared with, so that PostgreSQL can detect a change of their types.
 
@@ -403,6 +442,6 @@ The test user needs permission to create and drop temporary databases because re
 
 Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, or composite primary keys.
 
-Sessions run selects, projections, totals, updates, and removals over one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` can also build joins, but only as SQL: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
+Sessions run selects with inner and left joins, projections, and totals, and updates and removals of one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` build the same statements as SQL only: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
 
 Atlas is PostgreSQL-first: behavior such as `RETURNING`, connection cancellation, transaction cleanup, and SQLSTATE-aware errors is modeled directly rather than hidden behind a lowest-common-denominator database abstraction.

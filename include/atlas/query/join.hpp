@@ -56,11 +56,9 @@ struct join_clause {
     // The RHS entity type drives the table name lookup in storage_t.
     using rhs_entity_type = detail::source_entity_t<source_type>;
 
-    // Tag type for self-join disambiguation. When void, the serializer
-    // falls back to the default first-letter alias scheme. When set to a
-    // user-defined tag type (e.g. struct mgr { ... alias = "m"; }), the
-    // alias is used to qualify the joined table in the ON and SELECT
-    // clauses.
+    // Tag type for self-join disambiguation. A tag that defines an alias
+    // (e.g. struct mgr { ... alias = "m"; }) sets the one of the joined table.
+    // Otherwise the query chooses it: see detail::assign_aliases.
     using tag_type = detail::source_tag_t<source_type>;
 
     // The join kind controls the SQL keyword (INNER JOIN, LEFT JOIN, etc.).

@@ -11,6 +11,7 @@
 #include "atlas/query/expr.hpp"
 #include "atlas/query/predicate.hpp"
 #include "atlas/query/select.hpp"
+#include "atlas/query/sources.hpp"
 #include "atlas/schema/type_traits.hpp"
 
 #include <concepts>
@@ -23,17 +24,22 @@
 namespace atlas::detail {
 
 // ---------------------------------------------------------------------------
-// expression_result_t, row_type_t
+// expression_result_t, selected_type_t, row_type_t
 // ---------------------------------------------------------------------------
 
 template <typename Expression>
 struct expression_result {
-    static_assert(always_false<Expression>, "select() accepts columns, aggregates, or all<Entity>() on its own");
+    static_assert(always_false<Expression>, "select() accepts columns, aggregates, or all<Entity>()");
 };
 
 template <typename Entity, typename T, typename Tag>
 struct expression_result<column_ref<Entity, T, Tag>> {
     using type = std::remove_cv_t<T>;
+};
+
+template <typename Source>
+struct expression_result<all_columns_t<Source>> {
+    using type = typename all_columns_t<Source>::entity_type;
 };
 
 template <>
@@ -73,28 +79,47 @@ struct expression_result<avg_expr<Column>> {
 template <typename Expression>
 using expression_result_t = typename expression_result<Expression>::type;
 
-template <typename Selected>
+// Whether an expression returns a column or an entity of a source whose row may
+// be missing. An aggregate does not: it already covers the missing rows.
+template <typename Expression, typename LeftJoined>
+inline constexpr bool may_be_missing = false;
+
+template <typename Expression, typename LeftJoined>
+    requires requires { typename Expression::source_type; }
+inline constexpr bool may_be_missing<Expression, LeftJoined> =
+    is_source_in<typename Expression::source_type, LeftJoined>;
+
+template <typename Expression, typename LeftJoined>
+struct selected_type {
+    using result = expression_result_t<Expression>;
+    // A nullable column stays as it is: its NULL and a missing row look the same.
+    using type = std::conditional_t<may_be_missing<Expression, LeftJoined> && !is_optional_v<result>,
+                                    std::optional<result>, result>;
+};
+
+// The C++ type of one expression in a query whose sources in LeftJoined come
+// from a left join.
+template <typename Expression, typename LeftJoined>
+using selected_type_t = typename selected_type<Expression, LeftJoined>::type;
+
+template <typename Selected, typename LeftJoined>
 struct row_type;
 
-template <typename Expression>
-struct row_type<std::tuple<Expression>> {
-    using type = expression_result_t<Expression>;
+template <typename Expression, typename LeftJoined>
+struct row_type<std::tuple<Expression>, LeftJoined> {
+    using type = selected_type_t<Expression, LeftJoined>;
 };
 
-template <typename Source>
-struct row_type<std::tuple<all_columns_t<Source>>> {
-    using type = typename all_columns_t<Source>::entity_type;
-};
-
-template <typename First, typename Second, typename... Rest>
-struct row_type<std::tuple<First, Second, Rest...>> {
-    using type = std::tuple<expression_result_t<First>, expression_result_t<Second>, expression_result_t<Rest>...>;
+template <typename First, typename Second, typename... Rest, typename LeftJoined>
+struct row_type<std::tuple<First, Second, Rest...>, LeftJoined> {
+    using type = std::tuple<selected_type_t<First, LeftJoined>, selected_type_t<Second, LeftJoined>,
+                            selected_type_t<Rest, LeftJoined>...>;
 };
 
 // The C++ type of a row: the value itself for one expression, a std::tuple for
 // several.
-template <typename Selected>
-using row_type_t = typename row_type<Selected>::type;
+template <typename Selected, typename LeftJoined = std::tuple<>>
+using row_type_t = typename row_type<Selected, LeftJoined>::type;
 
 // ---------------------------------------------------------------------------
 // sole_source_t
@@ -209,20 +234,21 @@ template <typename Selected, typename Predicate>
     }
 }
 
-// Whether a query returns every column that a parameter is compared with. Only
+// Whether a query returns every column that a parameter is compared with, in
+// where() or in an ON predicate. Only
 // then may its statement be prepared and kept: when such a column changes type,
 // so does the result, and PostgreSQL rejects the statement. Otherwise it would
 // convert the value to the old type without an error. LIMIT and OFFSET are not
 // compared with a column.
 template <typename Query>
 [[nodiscard]] auto returns_compared_columns(const Query &query) -> bool {
-    static_assert(std::tuple_size_v<decltype(Query::joins)> == 0,
-                  "returns_compared_columns() does not look at the parameters of ON predicates");
+    const auto returned_by_joins = std::apply(
+        [&query](const auto &...joins) { return (returns_columns_of(query.selected, joins.on) && ...); }, query.joins);
 
     if constexpr (std::same_as<decltype(Query::where_pred), std::monostate>) {
-        return true;
+        return returned_by_joins;
     } else {
-        return returns_columns_of(query.selected, query.where_pred);
+        return returned_by_joins && returns_columns_of(query.selected, query.where_pred);
     }
 }
 

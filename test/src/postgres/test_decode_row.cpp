@@ -2,6 +2,7 @@
 
 #include "atlas/postgres/codec.hpp"
 #include "atlas/schema/column.hpp"
+#include "atlas/schema/constraints.hpp"
 #include "atlas/schema/table.hpp"
 
 #include <cstddef>
@@ -44,6 +45,29 @@ struct expected_result {
     }
 };
 
+// One entity with a key that is not its first column, and one without a key.
+struct Keyed {
+    std::optional<std::string> label{};
+    std::int32_t id{};
+    std::int32_t rank{};
+};
+
+constexpr auto make_keyed_table() {
+    return atlas::make_table<Keyed>("keyed", atlas::make_column("label", &Keyed::label),
+                                    atlas::make_column("id", &Keyed::id, atlas::primary_key()),
+                                    atlas::make_column("rank", &Keyed::rank));
+}
+
+struct Keyless {
+    std::optional<std::string> label{};
+    std::optional<std::int32_t> rank{};
+};
+
+constexpr auto make_keyless_table() {
+    return atlas::make_table<Keyless>("keyless", atlas::make_column("label", &Keyless::label),
+                                      atlas::make_column("rank", &Keyless::rank));
+}
+
 } // namespace decode_row_fixture
 
 ut::suite<"postgres/decode_row"> decode_row_suite = [] {
@@ -69,5 +93,64 @@ ut::suite<"postgres/decode_row"> decode_row_suite = [] {
 
         expect(!user.has_value() >> fatal);
         expect(user.error().code == atlas::pg::errc::decoding_failure);
+    };
+
+    "decode_row starts at the column it is given"_test = [] {
+        const expected_result result{{{{"1"}, {"2"}, {"7"}, {"Diego"}, {"diego@example.com"}, {"9.5"}}}};
+
+        const auto user = atlas::decode_row<User>(result, 0, make_user_table(), 2);
+
+        expect(user.has_value() >> fatal);
+        expect(user->id == 7);
+        expect(user->score == 9.5);
+        expect(!atlas::decode_row<User>(result, 0, make_user_table(), 3).has_value());
+    };
+
+    "a missing entity has a NULL primary key"_test = [] {
+        const expected_result result{{
+            {{"0"}, {"label"}, std::nullopt, {"3"}},
+            {{"0"}, std::nullopt, {"5"}, {"3"}},
+            {{"0"}, std::nullopt, {"5"}, std::nullopt},
+            {{"0"}, {"label"}},
+        }};
+        const auto read = [&result](std::size_t row) {
+            return atlas::decode_optional_row<Keyed>(result, row, make_keyed_table(), 1);
+        };
+
+        const auto missing = read(0);
+        expect(missing.has_value() >> fatal);
+        expect(!missing->has_value());
+
+        const auto present = read(1);
+        expect(present.has_value() >> fatal);
+        expect(present->has_value() >> fatal);
+        expect((*present)->id == 5);
+        expect((*present)->rank == 3);
+
+        const auto broken = read(2);
+        expect(!broken.has_value() >> fatal);
+        expect(broken.error().code == atlas::pg::errc::decoding_failure);
+
+        const auto truncated = read(3);
+        expect(!truncated.has_value() >> fatal);
+        expect(truncated.error().code == atlas::pg::errc::invalid_argument);
+    };
+
+    "a missing entity without a primary key has only NULLs"_test = [] {
+        const expected_result result{{{std::nullopt, std::nullopt}, {std::nullopt, {"4"}}, {std::nullopt}}};
+        const auto read = [&result](std::size_t row) {
+            return atlas::decode_optional_row<Keyless>(result, row, make_keyless_table());
+        };
+
+        const auto missing = read(0);
+        expect(missing.has_value() >> fatal);
+        expect(!missing->has_value());
+
+        const auto present = read(1);
+        expect(present.has_value() >> fatal);
+        expect(present->has_value() >> fatal);
+        expect((*present)->rank == std::optional<std::int32_t>{4});
+
+        expect(!read(2).has_value());
     };
 };

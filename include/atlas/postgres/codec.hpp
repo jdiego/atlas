@@ -1,6 +1,7 @@
 #pragma once
 
 #include "atlas/pg/error.hpp"
+#include "atlas/schema/constraints.hpp"
 #include "atlas/schema/table.hpp"
 #include "atlas/schema/type_traits.hpp"
 
@@ -459,12 +460,14 @@ template<postgres_result T>
     return postgres_codec<std::remove_cvref_t<T>>::decode(input);
 }
 
-template<typename Entity, typename Result, typename... Columns>
-[[nodiscard]] auto decode_row(const Result &result, std::size_t row, const table_t<Entity, Columns...> &table)
-    -> std::expected<Entity, pg::error> {
+// Decodes an entity from consecutive cells, in the order its table declares the
+// columns. first_column is where they start in the row.
+template <typename Entity, typename Result, typename... Columns>
+[[nodiscard]] auto decode_row(const Result &result, std::size_t row, const table_t<Entity, Columns...> &table,
+                              std::size_t first_column = 0) -> std::expected<Entity, pg::error> {
     Entity entity{};
     std::optional<pg::error> failure;
-    std::size_t column_index = 0;
+    std::size_t column_index = first_column;
 
     table.for_each_column([&](const auto &column) {
         const auto current_index = column_index++;
@@ -492,6 +495,44 @@ template<typename Entity, typename Result, typename... Columns>
         return std::unexpected(std::move(*failure));
     }
     return entity;
+}
+
+// As decode_row, for an entity whose row may be missing, as after a LEFT JOIN. It
+// is missing when its primary key is NULL or, without one, when every column is.
+template <typename Entity, typename Result, typename... Columns>
+[[nodiscard]] auto decode_optional_row(const Result &result, std::size_t row, const table_t<Entity, Columns...> &table,
+                                       std::size_t first_column = 0)
+    -> std::expected<std::optional<Entity>, pg::error> {
+    constexpr bool has_primary_key = (Columns::template has_constraint<primary_key_t>() || ...);
+    bool missing = true;
+    std::optional<pg::error> failure;
+    std::size_t column_index = first_column;
+
+    table.for_each_column([&](const auto &column) {
+        const auto current_index = column_index++;
+        using column_type = std::remove_cvref_t<decltype(column)>;
+        if constexpr (!has_primary_key || column_type::template has_constraint<primary_key_t>()) {
+            if (failure) {
+                return;
+            }
+            auto cell = detail::result_cell(result, row, current_index);
+            if (!cell) {
+                failure = cell.error();
+                return;
+            }
+            missing = missing && !cell->has_value();
+        }
+    });
+
+    if (failure) {
+        return std::unexpected(std::move(*failure));
+    }
+    if (missing) {
+        return std::optional<Entity>{};
+    }
+    return decode_row(result, row, table, first_column).transform([](Entity &&entity) {
+        return std::optional<Entity>{std::move(entity)};
+    });
 }
 
 } // namespace atlas

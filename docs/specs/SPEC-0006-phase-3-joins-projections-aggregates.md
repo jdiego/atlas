@@ -1,12 +1,12 @@
 # SPEC-0006 — Phase 3 Joins, Projections and Aggregates
 
-**Status:** Approved
+**Status:** In delivery
 **Date:** 2026-12-20
 **Areas:** data-mapper, queries
 **Components:** include/atlas/runtime, include/atlas/query, include/atlas/postgres
 **Related:** SPEC-0004, SPEC-0005, SPEC-0007, SPEC-0008
 **Supersedes:** None
-**Tracking:** None
+**Tracking:** jdiego/atlas#38
 
 ---
 
@@ -105,14 +105,22 @@ expressions may only name those; any other entity does not compile, as a
 predicate on another entity already fails in Phase 2.
 
 - When every selected expression comes from one entity, that entity is the FROM
-  entity and `.from<>()` is not needed.
-- `select<E1, E2, …>()` takes `E1` as the FROM entity.
+  entity and `.from<>()` is not needed. It is still accepted, as the first call
+  after `select(...)`, and replaces the inferred entity:
+  `select(&Post::title).from<User>().left_join<Post>(…)` reads posts starting from
+  users.
+- `select<E1, E2, …>()` takes `E1` as the FROM entity, and does not accept
+  `.from<>()`. Each `E` is an entity or a `table_instance` of one, so a self-join
+  can return both of its rows whole; the tuple holds plain entities.
 - Otherwise `.from<Entity>()` is required, before any join. That covers a query
   that reads several entities, and one that names none, such as
   `select(count())`. Without it neither compiles, and the message points to
   `.from<>()`.
 - Joining the FROM entity again needs a `table_instance` tag, as self-joins do
   today.
+- An `ON` predicate may name the FROM entity, the entities joined before it, and
+  the one it joins. PostgreSQL always rejects a predicate that names a later one,
+  so it does not compile.
 - `inner_join` and `left_join` are the joins a session runs.
 
 **Aliases.** Today a table's alias is the first letter of its name, so `users`
@@ -120,8 +128,10 @@ joined with `user_roles` renders `u` twice and PostgreSQL rejects the query.
 Each query now gives its sources distinct aliases. A source keeps its current
 alias when no other source in the query has it, so the SQL of every query that
 works today is unchanged. On a clash, the later sources in FROM-then-join order
-get a number: `u`, `u2`, `u3`. An alias set with `Tag::alias` is never renamed,
-and two sources with the same `Tag::alias` do not compile.
+get a number: `u`, `u2`, `u3`. An alias set with `Tag::alias` is never renamed, so
+a source without one gives way to it even when it comes first. Two sources with
+the same `Tag::alias` do not compile. Aliases are compared ignoring case, as
+PostgreSQL does with unquoted names.
 
 ## Result types
 
@@ -271,9 +281,14 @@ Each step is a separate pull request that leaves `main` usable.
 
 ## Breaking changes
 
-None in behaviour. `select<Entity>()` and the builder's existing calls keep their
-SQL and results; everything else is added. `pg::errc` gains `grouping_error`, so
-a `switch` over it with no `default` needs a new case.
+- A builder query that names a table under one instance and reads it under
+  another, as in `select(col<mgr>(&User::id)).from<User>()`, no longer compiles.
+  PostgreSQL accepted it only when both instances happened to get the same alias.
+  Use the same instance in both places.
+- `pg::errc` gains `grouping_error`, so a `switch` over it with no `default` needs
+  a new case.
+
+Every other existing call keeps its SQL and results; the rest is added.
 
 ## Deliberate exclusions
 
