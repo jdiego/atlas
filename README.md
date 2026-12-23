@@ -2,7 +2,7 @@
 
 Atlas is a modern C++26 ORM and asynchronous PostgreSQL client built around plain entities, external compile-time mappings, and an explicit Data Mapper runtime.
 
-The project is under active development. The available ORM surface covers mapping, common PostgreSQL codecs, primary-key CRUD, typed queries with joins, projections, grouping, and totals, connection pooling, and explicit RAII transactions.
+The project is under active development. The available ORM surface covers mapping, common PostgreSQL codecs, primary-key CRUD, typed queries with joins, projections, grouping, totals, and views, connection pooling, and explicit RAII transactions.
 
 > Plain objects in the domain, static metadata at the boundary, explicit state at runtime.
 
@@ -278,6 +278,62 @@ auto top = co_await db.select(atlas::all<app::User>(), atlas::count(&app::Post::
 
 An aggregate in `where()` or in an `ON` condition does not compile.
 
+### Returning rows as views
+
+A view is a plain struct that a query fills instead of a tuple. Declare once, next to the struct, which column or aggregate fills each member. Atlas finds `atlas_view` through argument-dependent lookup, like `atlas_mapping`:
+
+```cpp
+namespace app {
+
+struct PostLine {
+    std::string title;
+    std::string author;
+};
+
+constexpr auto atlas_view(PostLine*) {
+    return atlas::make_view<PostLine>(
+        atlas::field(&PostLine::title, &Post::title),
+        atlas::field(&PostLine::author, &User::name));
+}
+
+struct AuthorStats {
+    std::string author;
+    std::int64_t posts;
+};
+
+constexpr auto atlas_view(AuthorStats*) {
+    return atlas::make_view<AuthorStats>(
+        atlas::field(&AuthorStats::author, &User::name),
+        atlas::field(&AuthorStats::posts, atlas::count(&Post::id)));
+}
+
+} // namespace app
+```
+
+`select<View>()` then takes the same calls as any other query. The view does not name the table to read or the joins; the query does:
+
+```cpp
+auto lines = co_await db.select<app::PostLine>()
+                 .from<app::Post>()
+                 .inner_join<app::User>(atlas::col(&app::Post::author_id) == atlas::col(&app::User::id))
+                 .order_by(atlas::col(&app::Post::id).desc())
+                 .all(); // std::vector<app::PostLine>
+
+auto authors = co_await db.select<app::AuthorStats>()
+                   .from<app::User>()
+                   .inner_join<app::Post>(atlas::col(&app::Post::author_id) == atlas::col(&app::User::id))
+                   .group_by(&app::User::id)
+                   .having(atlas::count(&app::Post::id) >= 5)
+                   .all(); // std::vector<app::AuthorStats>
+```
+
+- **Fields.** `atlas::field(member, expression)` takes any expression of the table in [Selecting columns and totals](#selecting-columns-and-totals) except `atlas::all<Entity>()`. Every member is bound exactly once, in any order.
+- **Types.** A member has exactly the type its expression has in that query. A field bound to a column that `left_join` brings in is therefore a `std::optional`, and so is one bound to `min`, `max`, `sum`, or `avg`.
+- **FROM.** As for a list of expressions, `.from<Entity>()` is required unless the fields name exactly one entity.
+- **The struct.** It must be default-constructible, with every data member public and declared in the same class. It cannot specialize `std::tuple_size` or also be a mapped entity.
+
+A query or view that breaks these rules does not compile.
+
 ### Updating and removing many rows
 
 `update<Entity>()` and `remove<Entity>()`, without arguments, start a statement for every row that matches a filter. `execute()` returns how many rows it affected, as `std::uint64_t`; zero is a success.
@@ -464,6 +520,6 @@ The test user needs permission to create and drop temporary databases because re
 
 Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, or composite primary keys.
 
-Sessions run selects with inner and left joins, projections, grouping, and totals, and updates and removals of one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` build the same statements as SQL only: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
+Sessions run selects with inner and left joins, projections, grouping, totals, and views, and updates and removals of one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` build the same statements as SQL only: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
 
 Atlas is PostgreSQL-first: behavior such as `RETURNING`, connection cancellation, transaction cleanup, and SQLSTATE-aware errors is modeled directly rather than hidden behind a lowest-common-denominator database abstraction.
