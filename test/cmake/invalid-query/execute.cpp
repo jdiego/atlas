@@ -3,10 +3,13 @@
 
 #include "atlas/runtime/session.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <type_traits>
 
 #define valid 0
 #define update_without_filter 1
@@ -47,6 +50,22 @@
 #define group_by_without_from 36
 #define aggregate_compared_with_optional 37
 #define count_compared_with_floating 38
+#define view_member_bound_twice 39
+#define view_member_not_bound 40
+#define view_with_tuple_size 41
+#define entity_and_view 42
+#define view_field_of_the_wrong_type 43
+#define view_field_of_another_width 44
+#define view_optional_field_without_left_join 45
+#define view_required_field_from_left_join 46
+#define view_field_of_a_whole_entity 47
+#define view_without_fields 48
+#define view_field_of_another_struct 49
+#define view_without_default_constructor 50
+#define view_without_from 51
+#define view_of_unjoined_entity 52
+#define view_mixing_aggregates 53
+#define view_from_after_join 54
 
 namespace fixture {
 
@@ -69,6 +88,101 @@ constexpr auto atlas_mapping(Post *) {
     return atlas::make_table<Post>("posts", atlas::make_column("id", &Post::id, atlas::primary_key()),
                                    atlas::make_column("user_id", &Post::user_id));
 }
+
+// Valid with an inner join of the posts, but not with a left join.
+struct UserPost {
+    std::string name;
+    std::int64_t post_id;
+};
+constexpr auto atlas_view(UserPost *) {
+    return atlas::make_view<UserPost>(atlas::field(&UserPost::post_id, &Post::id),
+                                      atlas::field(&UserPost::name, &User::name));
+}
+
+struct UserPosts {
+    std::string name;
+    std::int64_t posts;
+};
+constexpr auto atlas_view(UserPosts *) {
+    return atlas::make_view<UserPosts>(atlas::field(&UserPosts::name, &User::name),
+                                       atlas::field(&UserPosts::posts, atlas::count(&Post::id)));
+}
+
+// Each view below has one mistake. The ones that are wrong in every query are
+// found by select<View>().
+struct TwiceBound {
+    std::string first;
+    std::string second;
+};
+constexpr auto atlas_view(TwiceBound *) {
+    return atlas::make_view<TwiceBound>(atlas::field(&TwiceBound::first, &User::name),
+                                        atlas::field(&TwiceBound::first, &User::name));
+}
+
+struct PartlyBound {
+    std::string first;
+    std::string second;
+};
+constexpr auto atlas_view(PartlyBound *) {
+    return atlas::make_view<PartlyBound>(atlas::field(&PartlyBound::first, &User::name));
+}
+
+struct CustomSize {
+    std::string name;
+};
+constexpr auto atlas_view(CustomSize *) {
+    return atlas::make_view<CustomSize>(atlas::field(&CustomSize::name, &User::name));
+}
+
+struct EntityAndView {
+    std::int64_t id{};
+};
+constexpr auto atlas_mapping(EntityAndView *) {
+    return atlas::make_table<EntityAndView>("both", atlas::make_column("id", &EntityAndView::id, atlas::primary_key()));
+}
+constexpr auto atlas_view(EntityAndView *) {
+    return atlas::make_view<EntityAndView>(atlas::field(&EntityAndView::id, &User::id));
+}
+
+struct WrongType {
+    std::string id;
+};
+constexpr auto atlas_view(WrongType *) {
+    return atlas::make_view<WrongType>(atlas::field(&WrongType::id, &User::id));
+}
+
+struct NarrowId {
+    std::int32_t id;
+};
+constexpr auto atlas_view(NarrowId *) {
+    return atlas::make_view<NarrowId>(atlas::field(&NarrowId::id, &User::id));
+}
+
+struct OptionalName {
+    std::optional<std::string> name;
+};
+constexpr auto atlas_view(OptionalName *) {
+    return atlas::make_view<OptionalName>(atlas::field(&OptionalName::name, &User::name));
+}
+
+struct NoDefault {
+    explicit NoDefault(int);
+    std::string name;
+};
+constexpr auto atlas_view(NoDefault *) {
+    return atlas::make_view<NoDefault>(atlas::field(&NoDefault::name, &User::name));
+}
+
+struct Whole {
+    User user;
+};
+
+} // namespace fixture
+
+template <>
+struct std::tuple_size<fixture::CustomSize> : std::integral_constant<std::size_t, 1> {};
+
+namespace fixture {
 
 struct first_tag {
     static constexpr std::string_view alias = "x";
@@ -107,6 +221,15 @@ using second_user = atlas::table_instance<User, second_tag>;
         .having(atlas::count(&Post::id) >= 5)
         .order_by(atlas::count(&Post::id).desc())
         .all();
+    (void)db.select<UserPost>().from<User>().inner_join<Post>(col(&Post::user_id) == col(&User::id)).all();
+    (void)db.select<UserPosts>()
+        .from<User>()
+        .left_join<Post>(col(&Post::user_id) == col(&User::id))
+        .group_by(&User::id)
+        .all();
+    (void)db.select<OptionalName>().from<Post>().left_join<User>(col(&Post::user_id) == col(&User::id)).all();
+    // A binding that would match another query is not an error until it is used.
+    static_assert(atlas::mapped_view<WrongType> && atlas::mapped_view<PartlyBound>);
 #elif ATLAS_CASE == update_without_filter
     (void)db.update<User>().set(&User::name, "x").execute();
 #elif ATLAS_CASE == remove_without_filter
@@ -190,6 +313,38 @@ using second_user = atlas::table_instance<User, second_tag>;
     (void)(atlas::max(&User::id) == std::optional<std::int64_t>{1});
 #elif ATLAS_CASE == count_compared_with_floating
     (void)(atlas::count() > 2.5);
+#elif ATLAS_CASE == view_member_bound_twice
+    (void)db.select<TwiceBound>();
+#elif ATLAS_CASE == view_member_not_bound
+    (void)db.select<PartlyBound>();
+#elif ATLAS_CASE == view_with_tuple_size
+    (void)db.select<CustomSize>();
+#elif ATLAS_CASE == entity_and_view
+    (void)db.select<EntityAndView>();
+#elif ATLAS_CASE == view_field_of_the_wrong_type
+    (void)db.select<WrongType>().all();
+#elif ATLAS_CASE == view_field_of_another_width
+    (void)db.select<NarrowId>().all();
+#elif ATLAS_CASE == view_optional_field_without_left_join
+    (void)db.select<OptionalName>().all();
+#elif ATLAS_CASE == view_required_field_from_left_join
+    (void)db.select<UserPost>().from<User>().left_join<Post>(col(&Post::user_id) == col(&User::id)).all();
+#elif ATLAS_CASE == view_field_of_a_whole_entity
+    (void)atlas::field(&Whole::user, atlas::all<User>());
+#elif ATLAS_CASE == view_without_fields
+    (void)atlas::make_view<Whole>();
+#elif ATLAS_CASE == view_field_of_another_struct
+    (void)atlas::make_view<PartlyBound>(atlas::field(&TwiceBound::first, &User::name));
+#elif ATLAS_CASE == view_without_default_constructor
+    (void)db.select<NoDefault>();
+#elif ATLAS_CASE == view_without_from
+    (void)db.select<UserPost>().all();
+#elif ATLAS_CASE == view_of_unjoined_entity
+    (void)db.select<UserPost>().from<User>().all();
+#elif ATLAS_CASE == view_mixing_aggregates
+    (void)db.select<UserPosts>().from<User>().inner_join<Post>(col(&Post::user_id) == col(&User::id)).all();
+#elif ATLAS_CASE == view_from_after_join
+    (void)db.select<OptionalName>().inner_join<Post>(col(&Post::user_id) == col(&User::id)).from<User>();
 #endif
 }
 
