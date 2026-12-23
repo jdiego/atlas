@@ -1,7 +1,5 @@
 # C++26 Baseline Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Build Atlas, its tests and every program that uses it as C++26, and stop older compilers early with one clear message.
 
 **Architecture:** Every `cxx_std_23` and `-std=c++23` becomes C++26. Two guards carry the same message. One runs at configure time: `cmake/CompilerBaseline.cmake` compiles a structured binding pack. The other is in the public headers: `include/atlas/detail/baseline.hpp` checks the feature-test macro. The Linux CI jobs move to `ubuntu-26.04` with `g++-16` and Boost 1.83.

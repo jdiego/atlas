@@ -1,7 +1,5 @@
 # Single-Entity Expressions Implementation Plan (Phase 3, Step 1)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** A session can select columns and aggregates of one entity, returning a plain value for one expression and a `std::tuple` for several.
 
 **Architecture:** The builder already renders this SQL, so nothing changes there. A new header gives every expression its result type and decides whether a query may use the statement cache. `entity_select` then decodes the row type its query selects instead of always decoding `Entity`, and sessions gain a `select(e...)` overload that finds the FROM entity in the expressions.
