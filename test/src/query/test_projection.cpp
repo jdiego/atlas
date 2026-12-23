@@ -8,6 +8,7 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 namespace ut = boost::ut;
 
@@ -26,6 +27,7 @@ struct Score {
 
 struct Other {
     std::int64_t id{};
+    std::optional<std::string> note{};
 };
 
 struct rival {
@@ -37,6 +39,9 @@ using result = atlas::detail::expression_result_t<atlas::select_expr_t<Expressio
 
 template <typename Query>
 using row = atlas::detail::row_type_t<decltype(Query::selected)>;
+
+template <typename Query>
+using joined_row = atlas::detail::row_type_t<decltype(Query::selected), typename Query::left_joined_sources>;
 
 template <typename Query>
 using source = atlas::detail::sole_source_t<decltype(Query::selected)>;
@@ -133,5 +138,57 @@ ut::suite<"query/projection"> query_projection_suite = [] {
         // Another instance of the same table is another column.
         expect(!reusable(atlas::select(&Score::level).where(col<rival>(&Score::level) == 1)));
         expect(!reusable(atlas::select(atlas::all<Score>()).where(col<rival>(&Score::level) == 1)));
+    };
+
+    "a left join makes its results optional"_test = [] {
+        using atlas::col;
+        const auto join_other = [](auto query) {
+            return std::move(query).template from<Score>().template left_join<Other>(col(&Other::id) ==
+                                                                                     col(&Score::id));
+        };
+
+        using ids = decltype(join_other(atlas::select(&Score::id, &Other::id)));
+        using note = decltype(join_other(atlas::select(&Other::note)));
+        using entities = decltype(join_other(atlas::select(atlas::all<Score>(), atlas::all<Other>())));
+        using totals = decltype(join_other(atlas::select(atlas::count(&Other::id), atlas::max(&Other::id))));
+
+        static_assert(is_same_v<joined_row<ids>, std::tuple<std::int64_t, std::optional<std::int64_t>>>);
+        static_assert(is_same_v<joined_row<note>, std::optional<std::string>>);
+        static_assert(is_same_v<joined_row<entities>, std::tuple<Score, std::optional<Other>>>);
+        static_assert(is_same_v<joined_row<totals>, std::tuple<std::int64_t, std::optional<std::int64_t>>>);
+
+        const auto inner =
+            atlas::select(&Score::id, &Other::id).from<Score>().inner_join<Other>(col(&Other::id) == col(&Score::id));
+        static_assert(is_same_v<joined_row<decltype(inner)>, std::tuple<std::int64_t, std::int64_t>>);
+
+        // Only the instance that is left-joined, not the entity.
+        using rivals = atlas::table_instance<Score, rival>;
+        const auto itself = atlas::select(col<rivals>(&Score::id), &Score::id)
+                                .from<Score>()
+                                .left_join<rivals>(col<rivals>(&Score::id) == col(&Score::id));
+        static_assert(is_same_v<joined_row<decltype(itself)>, std::tuple<std::optional<std::int64_t>, std::int64_t>>);
+        expect(true);
+    };
+
+    "a parameter in ON counts as a comparison"_test = [] {
+        using atlas::col;
+        const auto reusable = [](const auto &query) { return atlas::detail::returns_compared_columns(query); };
+        const auto same_id = [] { return col(&Other::id) == col(&Score::id); };
+
+        expect(reusable(atlas::select(&Score::name).from<Score>().inner_join<Other>(same_id())));
+        expect(
+            !reusable(atlas::select(&Score::name).from<Score>().inner_join<Other>(same_id() && col(&Other::id) > 3)));
+        expect(reusable(
+            atlas::select(&Score::name, &Other::id).from<Score>().left_join<Other>(same_id() && col(&Other::id) > 3)));
+        expect(!reusable(atlas::select(&Score::name, &Other::id)
+                             .from<Score>()
+                             .inner_join<Other>(same_id() && col(&Other::id) > 3)
+                             .where(col(&Score::level) == 1)));
+
+        using rivals = atlas::table_instance<Score, rival>;
+        expect(!reusable(atlas::select(atlas::all<Other>())
+                             .from<Score>()
+                             .inner_join<rivals>(col<rivals>(&Score::level) == 1)
+                             .inner_join<Other>(same_id())));
     };
 };

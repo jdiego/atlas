@@ -211,11 +211,11 @@ public:
         co_return co_await detail::execute_remove_entity(*database_, entity);
     }
 
-    // Starts a query for whole entities. See entity_select.
-    template<mapped_entity Entity>
+    // Starts a query for whole entities, reading from the first. With more than
+    // one, each has to be joined and a row is a std::tuple. See entity_select.
+    template <mapped_source First, mapped_source... Rest>
     [[nodiscard]] auto select() {
-        auto query = select_all<Entity>();
-        return entity_select<Entity, session, decltype(query)>{*this, std::move(query)};
+        return detail::start_entity_select<First, Rest...>(*this);
     }
 
     // Starts a query for columns and aggregates. One expression gives rows of its
@@ -243,7 +243,7 @@ public:
 
 private:
     friend class session_transaction;
-    template<mapped_entity, typename, typename>
+    template <mapped_entity, typename, typename, from_origin>
     friend class entity_select;
     template<mapped_entity, typename, typename, statement_scope>
     friend class entity_update;
@@ -315,11 +315,11 @@ public:
         co_return co_await detail::execute_remove_entity(transaction_, entity);
     }
 
-    // Starts a query for whole entities. See entity_select.
-    template<mapped_entity Entity>
+    // Starts a query for whole entities, reading from the first. With more than
+    // one, each has to be joined and a row is a std::tuple. See entity_select.
+    template <mapped_source First, mapped_source... Rest>
     [[nodiscard]] auto select() {
-        auto query = select_all<Entity>();
-        return entity_select<Entity, session_transaction, decltype(query)>{*this, std::move(query)};
+        return detail::start_entity_select<First, Rest...>(*this);
     }
 
     // Starts a query for columns and aggregates. One expression gives rows of its
@@ -370,7 +370,7 @@ public:
 
 private:
     friend class session;
-    template<mapped_entity, typename, typename>
+    template <mapped_entity, typename, typename, from_origin>
     friend class entity_select;
     template<mapped_entity, typename, typename, statement_scope>
     friend class entity_update;

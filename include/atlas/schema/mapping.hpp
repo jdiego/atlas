@@ -1,5 +1,6 @@
 #pragma once
 
+#include "atlas/query/source.hpp"
 #include "atlas/schema/storage.hpp"
 #include "atlas/schema/validation.hpp"
 
@@ -51,6 +52,10 @@ template<typename Entity>
 
     return detail::adl_mapping(static_cast<entity_type *>(nullptr));
 }
+
+// What a query can read from: a mapped entity, or a table_instance of one.
+template <typename Source>
+concept mapped_source = mapped_entity<detail::source_entity_t<Source>>;
 
 template<typename... Entities>
     requires(mapped_entity<Entities> && ...)
