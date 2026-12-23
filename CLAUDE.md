@@ -42,4 +42,6 @@ A hook formats the lines you change in C++ files. Don't run `make fix-format` or
 
 ## Specs and issues
 
+Specs follow [KDD](https://github.com/jdiego/kdd): `kdd:scribe` drafts a settled decision, and `kdd:dispatch` catalogs the approved draft, opens its issues and writes the PR body. Drafts have no id and go in `docs/specs/drafts/` as `YYYY-MM-DD-<slug>.md`.
+
 Designs are in `docs/specs/` as `SPEC-NNNN-<slug>.md`; `docs/specs/index.md` is generated, so don't edit it by hand. Plans are in `docs/plans/`. Issues are in `jdiego/atlas` and use the labels `kdd:tracking`, `kdd:delivery`, `kdd:follow-up` and `kdd:decision-needed`.
