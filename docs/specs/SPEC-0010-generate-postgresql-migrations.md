@@ -1,12 +1,12 @@
 # SPEC-0010 — Generate PostgreSQL Migrations from the Mapping
 
-**Status:** Approved
+**Status:** In delivery
 **Date:** 2026-12-24
 **Areas:** data-mapper, migrations
-**Components:** include/atlas/schema, cmake, CMakeLists.txt
+**Components:** include/atlas/migrate, src/migrate, include/atlas/schema, cmake, CMakeLists.txt
 **Related:** SPEC-0004, SPEC-0009
 **Supersedes:** None
-**Tracking:** None
+**Tracking:** jdiego/atlas#52
 **Approved-by:** Diego Saraiva
 
 ---
@@ -68,9 +68,15 @@ atlas_add_migrations(app_migrations
    - a schema, table or column name is empty, is longer than 63 bytes, which PostgreSQL
      would cut, or contains a control character;
    - a default cannot be written, or any text is not valid UTF-8.
+
+   What `create_schema_sql()` refuses to compile, `describe()` refuses to compile too:
+   `generated()` without a default on a column that is not a 16, 32 or 64-bit integer, a
+   foreign key to an entity that is not in the storage, and an enum with its own
+   `postgres_codec` but not its own `pg_type`.
 7. `unique()` on a primary key is left out, as PostgreSQL does.
 8. A type written in one of these ways is stored under the name that PostgreSQL reports.
-   Letter case and repeated spaces do not matter when Atlas looks a type up here. The
+   Letter case, repeated spaces and spaces around parentheses, commas and brackets do not
+   matter when Atlas looks a type up here: `DECIMAL(10, 2)` is `numeric(10,2)`. The
    lengths and precisions in parentheses are kept, and so is `[]` for an array.
 
 | Written as | Stored as |

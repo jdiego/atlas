@@ -13,4 +13,4 @@
 | [SPEC-0007](SPEC-0007-array-parameters-for-in.md) | Array Parameters for in() | Approved | queries | include/atlas/query, include/atlas/postgres | None |
 | [SPEC-0008](SPEC-0008-cpp26-baseline.md) | C++26 Baseline | Delivered | build, ci | CMakeLists.txt, cmake, test, standalone, benchmark, Makefile, .github/workflows, README.md, CLAUDE.md | [#31](https://github.com/jdiego/atlas/issues/31) |
 | [SPEC-0009](SPEC-0009-migration-files-for-three-databases.md) | Migration Files That Work for PostgreSQL, MySQL and SQLite | Approved | data-mapper, migrations | include/atlas/schema | None |
-| [SPEC-0010](SPEC-0010-generate-postgresql-migrations.md) | Generate PostgreSQL Migrations from the Mapping | Approved | data-mapper, migrations | include/atlas/schema, cmake, CMakeLists.txt | None |
+| [SPEC-0010](SPEC-0010-generate-postgresql-migrations.md) | Generate PostgreSQL Migrations from the Mapping | In delivery | data-mapper, migrations | include/atlas/migrate, src/migrate, include/atlas/schema, cmake, CMakeLists.txt | [#52](https://github.com/jdiego/atlas/issues/52) |

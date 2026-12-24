@@ -177,11 +177,23 @@ file(
     GLOB_RECURSE sources
     CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
 )
+# The migrations code is a library of its own, so that an application that does
+# not use it does not get it (SPEC-0010, rule 3).
+file(
+    GLOB_RECURSE migrate_headers
+    CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/atlas/migrate/*.hpp"
+)
+file(
+    GLOB_RECURSE migrate_sources
+    CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/migrate/*.cpp"
+)
+list(REMOVE_ITEM headers ${migrate_headers})
+list(REMOVE_ITEM sources ${migrate_sources})
 # IDEs should put the headers in a nice place
 source_group(
     TREE "${CMAKE_CURRENT_SOURCE_DIR}/include"
     PREFIX "Header Files"
-    FILES ${headers}
+    FILES ${headers} ${migrate_headers}
 )
 
 ##############################################################################
@@ -267,6 +279,20 @@ else()
     )
 endif()
 
+# ---- Create the migrations library: atlas::migrate ----
+set(MIGRATE_TARGET ${PROJECT_NAME_LOWERCASE}_migrate)
+add_library(${MIGRATE_TARGET})
+add_library(${PROJECT_NAME_LOWERCASE}::migrate ALIAS ${MIGRATE_TARGET})
+set_target_properties(${MIGRATE_TARGET} PROPERTIES EXPORT_NAME migrate)
+target_sources(
+    ${MIGRATE_TARGET}
+    PRIVATE ${migrate_sources}
+    PUBLIC FILE_SET public_headers
+    TYPE HEADERS BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/include
+    FILES ${migrate_headers}
+)
+target_link_libraries(${MIGRATE_TARGET} PUBLIC ${PROJECT_NAME_LOWERCASE})
+
 if(CMAKE_SKIP_INSTALL_RULES)
     add_library(
         ${PROJECT_NAME_LOWERCASE}::${PROJECT_NAME_LOWERCASE}
@@ -300,6 +326,24 @@ packageProject(
     # semicolon separated list of the project's dependencies
     DEPENDENCIES "${${PROJECT_NAME}_DEPENDENCIES}"
     HEADER_SETS public_headers
+)
+
+
+# atlas::migrate joins the export set of the package above, so one
+# find_package(atlas) provides both targets.
+include(GNUInstallDirs)
+install(
+    TARGETS ${MIGRATE_TARGET}
+    EXPORT ${PROJECT_NAME}Targets
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        COMPONENT "${PROJECT_NAME}_Runtime"
+        NAMELINK_COMPONENT "${PROJECT_NAME}_Development"
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        COMPONENT "${PROJECT_NAME}_Development"
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        COMPONENT "${PROJECT_NAME}_Runtime"
+    FILE_SET public_headers
+        COMPONENT "${PROJECT_NAME}_Development"
 )
 
 
