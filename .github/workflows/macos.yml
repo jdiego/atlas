@@ -47,7 +47,7 @@ jobs:
 
       - name: Build
         run: |
-          cmake --build build --config $BUILD_TYPE -j$(nproc)
+          cmake --build build --config $BUILD_TYPE -j"$(sysctl -n hw.logicalcpu)"
           
       - name: Test
         run: ctest --test-dir build -C $BUILD_TYPE --output-on-failure
