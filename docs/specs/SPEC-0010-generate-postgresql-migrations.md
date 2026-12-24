@@ -1,12 +1,12 @@
 # SPEC-0010 — Generate PostgreSQL Migrations from the Mapping
 
-**Status:** Approved
+**Status:** In delivery
 **Date:** 2026-12-24
 **Areas:** data-mapper, migrations
 **Components:** include/atlas/schema, cmake, CMakeLists.txt
 **Related:** SPEC-0004, SPEC-0009
 **Supersedes:** None
-**Tracking:** None
+**Tracking:** jdiego/atlas#52
 **Approved-by:** Diego Saraiva
 
 ---
