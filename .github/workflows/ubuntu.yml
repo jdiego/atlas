@@ -48,10 +48,9 @@ jobs:
       - &install-dependencies
         name: Install Dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ca-certificates postgresql-common gcc-16 g++-16
+          ci/apt-install.sh ca-certificates postgresql-common gcc-16 g++-16
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y libboost1.83-all-dev libpq-dev pkg-config
+          ci/apt-install.sh libboost1.83-all-dev libpq-dev pkg-config
           pkg-config --atleast-version=18 libpq
 
       - name: Configure
