@@ -19,6 +19,12 @@
 #define missing_primary_key 7
 #define unsupported_member 8
 #define fractional_key 9
+#define default_type 10
+#define fractional_default 11
+#define several_defaults 12
+#define default_range 13
+#define unresolved_reference 14
+#define enum_codec_only 15
 
 namespace fixture {
 
@@ -32,6 +38,13 @@ constexpr auto atlas_mapping(Owner *) {
 
 struct Opaque {};
 
+// Has no atlas_mapping.
+struct Unmapped {
+    std::int64_t id{};
+};
+
+enum class Color : std::int16_t { red };
+
 struct Entity {
     std::int64_t id{};
     std::int64_t other{};
@@ -39,6 +52,7 @@ struct Entity {
     std::string name{};
     std::optional<std::int64_t> nullable{};
     Opaque opaque{};
+    Color color{};
 };
 
 constexpr auto atlas_mapping(Entity *) {
@@ -46,7 +60,7 @@ constexpr auto atlas_mapping(Entity *) {
     const auto id = make_column("id", &Entity::id, primary_key(), generated());
 #if ATLAS_CASE == valid || ATLAS_CASE == fractional_key
     // A nullable foreign key may reference a non-nullable column.
-    return make_table<Entity>("entities", id, make_column("name", &Entity::name),
+    return make_table<Entity>("entities", id, make_column("name", &Entity::name, default_value("none")),
                               make_column("owner_id", &Entity::nullable, references<Owner>(&Owner::id)));
 #elif ATLAS_CASE == duplicate_column
     return make_table<Entity>("entities", id, make_column("name", &Entity::name), make_column("name", &Entity::other));
@@ -65,14 +79,41 @@ constexpr auto atlas_mapping(Entity *) {
     return make_table<Entity>("entities", make_column("name", &Entity::name));
 #elif ATLAS_CASE == unsupported_member
     return make_table<Entity>("entities", id, make_column("opaque", &Entity::opaque));
+#elif ATLAS_CASE == default_type
+    return make_table<Entity>("entities", id, make_column("name", &Entity::name, default_value(1)));
+#elif ATLAS_CASE == fractional_default
+    return make_table<Entity>("entities", id, make_column("other", &Entity::other, default_value(1.5)));
+#elif ATLAS_CASE == several_defaults
+    return make_table<Entity>("entities", id, make_column("other", &Entity::other, default_value(1), default_value(2)));
+#elif ATLAS_CASE == default_range
+    return make_table<Entity>("entities", id, make_column("narrow", &Entity::narrow, default_value(3'000'000'000)));
+#elif ATLAS_CASE == unresolved_reference
+    return make_table<Entity>("entities", id,
+                              make_column("other", &Entity::other, references<Unmapped>(&Unmapped::id)));
+#elif ATLAS_CASE == enum_codec_only
+    return make_table<Entity>("entities", id, make_column("color", &Entity::color));
 #endif
 }
 
 } // namespace fixture
 
+#if ATLAS_CASE == enum_codec_only
+// Stores the enum as text, which the default column type would not match.
+template <>
+struct atlas::postgres_codec<fixture::Color> {
+    static auto encode(fixture::Color) -> std::expected<std::optional<std::string>, pg::error> {
+        return "red";
+    }
+    static auto decode(std::optional<std::string_view>) -> std::expected<fixture::Color, pg::error> {
+        return fixture::Color::red;
+    }
+};
+#endif
+
 constexpr auto mapping = atlas::mapping_of<fixture::Entity>();
 
-#if ATLAS_CASE == valid || ATLAS_CASE == generated_type
+#if ATLAS_CASE == valid || ATLAS_CASE == generated_type || ATLAS_CASE == unresolved_reference ||                       \
+    ATLAS_CASE == enum_codec_only
 auto ddl() -> std::string {
     return atlas::create_table_sql(mapping);
 }
