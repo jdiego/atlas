@@ -9,31 +9,39 @@
 // but the canonical style puts nullability first. PRIMARY KEY implies NOT NULL
 // in PostgreSQL, but we emit it explicitly for clarity and portability.
 //
-// Two overloads for REFERENCES resolution:
-//   create_table_sql(table)          — no storage available; emits a TODO
-//                                      comment in place of REFERENCES clause
-//   create_table_sql(table, storage) — storage is used to resolve RefEntity
-//                                      to a table name and find the referenced
-//                                      column name via find_column().
+//   create_table_sql(table)          — one table; a foreign key is resolved
+//                                      through the atlas_mapping of the entity
+//                                      it references
+//   create_table_sql(table, storage) — the same, resolved through storage, for
+//                                      entities without an atlas_mapping
+//   create_schema_sql(storage)       — every table, then every foreign key, so
+//                                      the order of the tables does not matter
 //
-// Future extension point: ALTER TABLE / DROP TABLE generation for a migration
-// DSL would follow the same table_t / storage_t inputs; add free functions
-// alter_table_sql() and drop_table_sql() in this header or a new ddl_migrate.hpp.
+// mapping_of() checks the defaults of a table at compile time. For a table that
+// did not go through it, a default that cannot be written throws
+// std::invalid_argument, instead of giving SQL that means something else.
 
+#include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
-#include <format>
-#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
+#include <vector>
 
+#include "atlas/postgres/codec.hpp"
+#include "atlas/query/comparison.hpp"
 #include "atlas/schema/column.hpp"
 #include "atlas/schema/constraints.hpp"
 #include "atlas/schema/identifier.hpp"
+#include "atlas/schema/mapping.hpp"
 #include "atlas/schema/storage.hpp"
 #include "atlas/schema/table.hpp"
 #include "atlas/schema/type_traits.hpp"
+#include "atlas/schema/validation.hpp"
 
 namespace atlas {
 
@@ -43,41 +51,83 @@ namespace atlas {
 
 namespace detail {
 
-// Format a default value for SQL output.
-// Integers use std::to_string; std::string gets single-quoted. Floating-point
-// values keep the fixed six-decimal form that std::to_string gave before C++26,
-// which changed it to the shortest form; std::format gives the same text on
-// every standard library.
-template<typename T>
-std::string format_default(const T& v) {
-    if constexpr (std::is_same_v<T, std::string>) {
-        return std::string("'") + v + "'";
-    } else if constexpr (std::is_same_v<T, bool>) {
-        return v ? "TRUE" : "FALSE";
-    } else if constexpr (std::is_floating_point_v<T>) {
-        return std::format("{:f}", v);
-    } else {
-        return std::to_string(v);
+// Quotes a string literal. A backslash needs the E'' form: in a plain literal its
+// meaning depends on the server's standard_conforming_strings.
+[[nodiscard]] inline auto quote_literal(std::string_view text) -> std::string {
+    std::string quoted;
+    quoted.reserve(text.size() + 3);
+    if (text.contains('\\')) {
+        quoted.push_back('E');
     }
+    quoted.push_back('\'');
+    for (const char character : text) {
+        if (character == '\'' || character == '\\') {
+            quoted.push_back(character);
+        }
+        quoted.push_back(character);
+    }
+    quoted.push_back('\'');
+    return quoted;
 }
 
-template<typename ColT>
-inline constexpr bool has_default_value = false;
+// Writes the default of a column of type Member. The text comes from the codec
+// that binds the column's values, so a default and a parameter store the same.
+template <typename Member, typename Value>
+[[nodiscard]] auto default_literal(const default_value_t<Value> &constraint) -> std::string {
+    using target = comparison_type_t<Member>;
+    static_assert(postgres_parameter<target>, "a default_value() needs a postgres_codec for the column's type");
 
-template<typename Entity, typename MemberPtr, typename... Constraints>
-inline constexpr bool has_default_value<column_t<Entity, MemberPtr, Constraints...>> =
-    (is_default_value<Constraints> || ...);
+    if (!holds_default<Member>(constraint)) {
+        throw std::invalid_argument{"a default_value() is out of range for its column"};
+    }
+    const auto value = static_cast<target>(store_value<Member>(constraint.value));
+    if constexpr (std::same_as<target, bool>) {
+        return value ? "TRUE" : "FALSE";
+    } else {
+        const auto text = postgres_codec<target>::encode(value);
+        if (!text) {
+            throw std::invalid_argument{"a default_value() cannot be encoded: " + text.error().message};
+        }
+        if (!*text) {
+            return "NULL";
+        }
+        if constexpr (std::integral<target>) {
+            return **text;
+        } else if constexpr (std::floating_point<target>) {
+            // Infinity and NaN are only valid between quotes.
+            return std::isfinite(value) ? **text : quote_literal(**text);
+        } else {
+            return quote_literal(**text);
+        }
+    }
+}
 
 // The types PostgreSQL accepts for identity columns.
 template<typename T>
 inline constexpr bool is_identity_compatible =
     std::same_as<T, std::int16_t> || std::same_as<T, std::int32_t> || std::same_as<T, std::int64_t>;
 
-// Build a single column definition line.
-// StoragePtr is either nullptr_t (no storage) or a pointer to storage_t.
-template<typename ColT, typename StoragePtr>
-std::string column_def(const ColT& col, StoragePtr storage_ptr) {
+// False for an enum that has its own codec but takes its column type from the
+// underlying integer, which the codec may not write.
+template <typename T>
+[[nodiscard]] consteval auto has_matching_enum_codec() -> bool {
+    if constexpr (requires { typename pg_type<T>::underlying_type; }) {
+        return requires { typename postgres_codec<T>::underlying_type; };
+    } else {
+        return true;
+    }
+}
+
+// Build a single column definition line, without its REFERENCES clause.
+template <typename ColT>
+std::string column_def(const ColT &col) {
     using member_type = typename ColT::member_type;
+    using checks = column_checks<ColT>;
+
+    static_assert(has_matching_enum_codec<comparison_type_t<member_type>>(),
+                  "an enum with its own postgres_codec also needs its own pg_type");
+    static_assert(checks::default_count <= 1, "a column has more than one default_value()");
+    static_assert(checks::has_compatible_defaults, "a default_value() must convert to the column's type");
 
     std::string line;
     line += "  ";
@@ -87,7 +137,7 @@ std::string column_def(const ColT& col, StoragePtr storage_ptr) {
 
     // Atlas never writes a generated column, so the table itself must supply the
     // value: through an explicit default when there is one, else an identity.
-    if constexpr (ColT::template has_constraint<generated_t>() && !has_default_value<ColT>) {
+    if constexpr (ColT::template has_constraint<generated_t>() && checks::default_count == 0) {
         static_assert(is_identity_compatible<member_type>,
                       "a generated column without a default_value() must be a 16, 32 or 64-bit signed integer");
         line += " GENERATED BY DEFAULT AS IDENTITY";
@@ -103,39 +153,12 @@ std::string column_def(const ColT& col, StoragePtr storage_ptr) {
     if constexpr (ColT::template has_constraint<unique_t>()) {
         line += " UNIQUE";
     }
-    // Scan constraints for any default_value_t<T>, regardless of T.
-    // This avoids the type-mismatch bug where default_value(0) on a double
-    // column would be silently skipped because T=int != member_type=double.
     std::apply([&](const auto&... constraint) {
         ([&] {
             using Constraint = std::remove_cvref_t<decltype(constraint)>;
-            if constexpr (is_default_value<Constraint>) {
+            if constexpr (is_default_value<Constraint> && checks::has_compatible_defaults) {
                 line += " DEFAULT ";
-                line += format_default(constraint.value);
-            }
-        }(), ...);
-    }, col.constraints);
-
-    // Scan constraints for any references_t<RefEntity, RefMemberPtr>.
-    std::apply([&](const auto&... constraint) {
-        ([&] {
-            using Constraint = std::remove_cvref_t<decltype(constraint)>;
-            if constexpr (is_references<Constraint>) {
-                if constexpr (std::is_null_pointer_v<StoragePtr>) {
-                    // No storage provided — emit a placeholder comment.
-                    // Pass a storage instance to create_table_sql() to resolve.
-                    line += " /* TODO: REFERENCES unresolved — pass storage to create_table_sql */";
-                } 
-                else {
-                    using ref_entity = typename Constraint::ref_entity_type;
-                    const auto& ref_table = storage_ptr->template get_table<ref_entity>();
-                    const auto& ref_col   = find_column(ref_table, constraint.column_ptr);
-                    line += " REFERENCES ";
-                    line += quote_table_name(ref_table.name);
-                    line += '(';
-                    line += quote_identifier(ref_col.name);
-                    line += ')';
-                }
+                line += default_literal<member_type>(constraint);
             }
         }(), ...);
     }, col.constraints);
@@ -143,24 +166,54 @@ std::string column_def(const ColT& col, StoragePtr storage_ptr) {
     return line;
 }
 
-} // namespace detail
+// Finds the table of a referenced entity in its own atlas_mapping.
+struct mapped_tables {
+    template <typename Entity>
+    [[nodiscard]] constexpr auto get_table() const {
+        static_assert(mapped_entity<Entity>, "a foreign key references an entity without an atlas_mapping: "
+                                             "pass a storage that registers the referenced entity");
+        if constexpr (mapped_entity<Entity>) {
+            return mapping_of<Entity>();
+        }
+    }
+};
 
-// ---------------------------------------------------------------------------
-// Overload 1: no storage — REFERENCES emits TODO comment
-// ---------------------------------------------------------------------------
+// Calls visit(clause) with the REFERENCES clause of each foreign key of a column.
+template <typename Column, typename Tables, typename Visitor>
+void for_each_reference(const Column &column, const Tables &tables, Visitor visit) {
+    std::apply(
+        [&](const auto &...constraint) {
+            (
+                [&] {
+                    using Constraint = std::remove_cvref_t<decltype(constraint)>;
+                    if constexpr (is_references<Constraint>) {
+                        const auto &table = tables.template get_table<typename Constraint::ref_entity_type>();
+                        const auto referenced = find_column(table, constraint.column_ptr);
+                        visit("REFERENCES " + quote_table_name(table.name) + "(" + quote_identifier(referenced.name) +
+                              ")");
+                    }
+                }(),
+                ...);
+        },
+        column.constraints);
+}
 
-template<typename Entity, typename... Columns>
-[[nodiscard]] std::string
-create_table_sql(const table_t<Entity, Columns...>& table) {
-    std::string sql;
-    sql += "CREATE TABLE IF NOT EXISTS ";
-    sql += detail::quote_table_name(table.name);
+// Writes a CREATE TABLE statement that starts with `prefix`. suffix(column)
+// returns the text that ends the definition of a column.
+template <typename Entity, typename... Columns, typename Suffix>
+[[nodiscard]] auto create_table_text(std::string_view prefix, const table_t<Entity, Columns...> &table, Suffix suffix)
+    -> std::string {
+    std::string sql{prefix};
+    sql += quote_table_name(table.name);
     sql += " (\n";
 
-    std::size_t idx = 0;
-    table.for_each_column([&](const auto& col) {
-        sql += detail::column_def(col, nullptr);
-        if (++idx < table.column_count) sql += ',';
+    std::size_t written = 0;
+    table.for_each_column([&](const auto &column) {
+        sql += column_def(column);
+        sql += suffix(column);
+        if (++written < table.column_count) {
+            sql += ',';
+        }
         sql += '\n';
     });
 
@@ -168,28 +221,50 @@ create_table_sql(const table_t<Entity, Columns...>& table) {
     return sql;
 }
 
-// ---------------------------------------------------------------------------
-// Overload 2: with storage — REFERENCES fully resolved
-// ---------------------------------------------------------------------------
+template <typename Table, typename Tables>
+[[nodiscard]] auto create_table_with_references(const Table &table, const Tables &tables) -> std::string {
+    return create_table_text("CREATE TABLE IF NOT EXISTS ", table, [&](const auto &column) {
+        std::string clauses;
+        for_each_reference(column, tables, [&](const std::string &clause) { clauses += " " + clause; });
+        return clauses;
+    });
+}
+
+} // namespace detail
+
+// Creates one table. The tables it references must exist already.
+template <typename Entity, typename... Columns>
+[[nodiscard]] std::string create_table_sql(const table_t<Entity, Columns...> &table) {
+    return detail::create_table_with_references(table, detail::mapped_tables{});
+}
 
 template<typename Entity, typename... Columns, typename... Tables>
 [[nodiscard]] std::string
 create_table_sql(const table_t<Entity, Columns...>& table, const storage_t<Tables...>& storage)
 {
-    std::string sql;
-    sql += "CREATE TABLE IF NOT EXISTS ";
-    sql += detail::quote_table_name(table.name);
-    sql += " (\n";
+    return detail::create_table_with_references(table, storage);
+}
 
-    std::size_t idx = 0;
-    table.for_each_column([&](const auto& col) {
-        sql += detail::column_def(col, &storage);
-        if (++idx < table.column_count) sql += ',';
-        sql += '\n';
+// The statements that create every table of a schema, in the order to run them.
+// Foreign keys come last, so tables can be registered in any order and can
+// reference each other. The statements fail if a table exists already; run them in
+// one transaction to create all of the schema or none of it.
+template <typename... Tables>
+[[nodiscard]] auto create_schema_sql(const storage_t<Tables...> &storage) -> std::vector<std::string> {
+    std::vector<std::string> statements;
+    storage.for_each_table([&](const auto &table) {
+        statements.push_back(
+            detail::create_table_text("CREATE TABLE ", table, [](const auto &) { return std::string{}; }));
     });
-
-    sql += ");";
-    return sql;
+    storage.for_each_table([&](const auto &table) {
+        table.for_each_column([&](const auto &column) {
+            detail::for_each_reference(column, storage, [&](const std::string &clause) {
+                statements.push_back("ALTER TABLE " + detail::quote_table_name(table.name) + " ADD FOREIGN KEY (" +
+                                     detail::quote_identifier(column.name) + ") " + clause + ";");
+            });
+        });
+    });
+    return statements;
 }
 
 } // namespace atlas

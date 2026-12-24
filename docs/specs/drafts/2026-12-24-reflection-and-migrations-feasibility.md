@@ -110,6 +110,8 @@ I confirmed these by compiling and running small programs against the current he
 
 D5 is deliberate and tested, but it is the wrong default for anything that feeds a migration.
 
+**Update, 24 December 2026:** all six are fixed after this study, so the table and the line numbers describe the code before that change.
+
 ### 5.2 Metadata available for a schema
 
 | Schema element | In the mapping today? | Note |

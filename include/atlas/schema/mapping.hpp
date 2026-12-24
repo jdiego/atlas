@@ -49,6 +49,11 @@ template<typename Entity>
                   "invalid atlas_mapping: more than one primary_key(); composite keys are not supported yet");
     static_assert(checks::has_compatible_foreign_keys,
                   "invalid atlas_mapping: a foreign key must have the same type as the column it references");
+    static_assert(checks::has_single_defaults, "invalid atlas_mapping: a column has more than one default_value()");
+    static_assert(checks::has_compatible_defaults,
+                  "invalid atlas_mapping: a default_value() must convert to the column's type");
+    static_assert(!detail::has_out_of_range_default(detail::adl_mapping(static_cast<entity_type *>(nullptr))),
+                  "invalid atlas_mapping: a default_value() is out of range for its column");
 
     return detail::adl_mapping(static_cast<entity_type *>(nullptr));
 }

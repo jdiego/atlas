@@ -15,12 +15,16 @@
 //   - NULL is not a value to compare with: use is_null() or is_not_null();
 //   - another column must have the same type;
 //   - anything else must convert implicitly to the column's type.
+//
+// The same rules decide which default_value() a column accepts, in
+// schema/validation.hpp.
 
 #include "atlas/detail/type_utils.hpp"
 #include "atlas/query/expr.hpp"
 #include "atlas/schema/type_traits.hpp"
 
 #include <concepts>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -88,6 +92,21 @@ template <typename Value, typename Target>
 inline constexpr bool needs_range_check_v =
     !std::same_as<Value, Target> && ((range_checkable_integer<Value> && range_checkable_integer<Target>) ||
                                      (std::floating_point<Value> && std::floating_point<Target>));
+
+// Whether Target can hold value, up to the rounding of a floating-point type.
+template <typename Target, typename T>
+[[nodiscard]] constexpr auto holds_value(T value) -> bool {
+    if constexpr (std::integral<T>) {
+        return std::in_range<Target>(value);
+    } else if constexpr (sizeof(T) > sizeof(Target)) {
+        constexpr T infinity = std::numeric_limits<T>::infinity();
+        constexpr T max = std::numeric_limits<Target>::max();
+        const bool is_finite = value > -infinity && value < infinity;
+        return !is_finite || (value >= -max && value <= max);
+    } else {
+        return true;
+    }
+}
 
 // The value a query keeps. It owns its data, so a stored query does not refer to
 // the caller's.

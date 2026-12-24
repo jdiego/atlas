@@ -3,12 +3,19 @@
 #include "atlas/schema/column.hpp"
 #include "atlas/schema/constraints.hpp"
 #include "atlas/schema/ddl.hpp"
+#include "atlas/schema/mapping.hpp"
 #include "atlas/schema/storage.hpp"
 #include "atlas/schema/table.hpp"
 
+#include <chrono>
 #include <cstdint>
+#include <limits>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace ut = boost::ut;
 
@@ -33,6 +40,57 @@ struct Profile {
     int32_t                    id{};
     std::optional<std::string> nickname{};
 };
+
+namespace ddl_fixture {
+
+enum class Level : std::int16_t { low = 1, high = 2 };
+
+struct Setting {
+    std::string text{};
+    double number{};
+    bool flag{};
+    std::int64_t count{};
+    Level level{};
+    std::optional<std::string> note{};
+    std::chrono::system_clock::time_point at{};
+    std::vector<std::uint8_t> bytes{};
+};
+
+// The two tables reference each other, and the child is declared first.
+struct Employee;
+
+struct Team {
+    std::int64_t id{};
+    std::optional<std::int64_t> lead_id{};
+};
+
+struct Employee {
+    std::int64_t id{};
+    std::int64_t team_id{};
+};
+
+constexpr auto atlas_mapping(Employee *) {
+    return atlas::make_table<Employee>(
+        "employees", atlas::make_column("id", &Employee::id, atlas::primary_key()),
+        atlas::make_column("team_id", &Employee::team_id, atlas::references<Team>(&Team::id)));
+}
+
+constexpr auto atlas_mapping(Team *) {
+    return atlas::make_table<Team>(
+        "app.teams", atlas::make_column("id", &Team::id, atlas::primary_key()),
+        atlas::make_column("lead_id", &Team::lead_id, atlas::references<Employee>(&Employee::id)));
+}
+
+// The definition of a column of Setting with the given default.
+template <typename T, typename Default>
+[[nodiscard]] auto definition(T Setting::*member, Default &&value) -> std::string {
+    const auto sql = atlas::create_table_sql(atlas::make_table<Setting>(
+        "settings", atlas::make_column("c", member, atlas::default_value(std::forward<Default>(value)))));
+    const auto first = sql.find("\"c\" ") + 4;
+    return sql.substr(first, sql.rfind("\n);") - first);
+}
+
+} // namespace ddl_fixture
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -67,13 +125,12 @@ ut::suite<"schema/ddl"> ddl_suite = [] {
         auto t   = make_user_table();
         auto sql = atlas::create_table_sql(t);
 
-        const std::string expected =
-            "CREATE TABLE IF NOT EXISTS \"users\" (\n"
-            "  \"id\" INTEGER NOT NULL PRIMARY KEY,\n"
-            "  \"name\" TEXT NOT NULL,\n"
-            "  \"email\" TEXT NOT NULL UNIQUE,\n"
-            "  \"score\" FLOAT8 NOT NULL DEFAULT 0.000000\n"
-            ");";
+        const std::string expected = "CREATE TABLE IF NOT EXISTS \"users\" (\n"
+                                     "  \"id\" INTEGER NOT NULL PRIMARY KEY,\n"
+                                     "  \"name\" TEXT NOT NULL,\n"
+                                     "  \"email\" TEXT NOT NULL UNIQUE,\n"
+                                     "  \"score\" FLOAT8 NOT NULL DEFAULT 0\n"
+                                     ");";
 
         expect(sql == expected);
     };
@@ -123,12 +180,107 @@ ut::suite<"schema/ddl"> ddl_suite = [] {
         expect(sql.find(R"(REFERENCES "users"("id"))") != std::string::npos);
     };
 
-    "unresolved overload emits TODO comment instead of REFERENCES"_test = [] {
-        auto post_tbl = make_post_table();
-        auto sql      = atlas::create_table_sql(post_tbl);
+    "a foreign key to a mapped entity needs no storage"_test = [] {
+        const auto sql = atlas::create_table_sql(atlas::mapping_of<ddl_fixture::Employee>());
 
-        expect(sql.find(R"(REFERENCES "users"("id"))") == std::string::npos);
-        expect(sql.find("TODO") != std::string::npos);
+        expect(sql.find(R"("team_id" BIGINT NOT NULL REFERENCES "app"."teams"("id"))") != std::string::npos) << sql;
+    };
+
+    "a quote in a string default is escaped"_test = [] {
+        using ddl_fixture::definition;
+        using ddl_fixture::Setting;
+
+        expect(definition(&Setting::text, std::string("O'Reilly")) == "TEXT NOT NULL DEFAULT 'O''Reilly'");
+    };
+
+    "a backslash in a string default is escaped whatever the server settings are"_test = [] {
+        using ddl_fixture::definition;
+        using ddl_fixture::Setting;
+
+        expect(definition(&Setting::text, std::string(R"(a\'b)")) == R"(TEXT NOT NULL DEFAULT E'a\\''b')");
+    };
+
+    "a string default can be a literal or a view"_test = [] {
+        using ddl_fixture::definition;
+        using ddl_fixture::Setting;
+
+        expect(definition(&Setting::text, "new") == "TEXT NOT NULL DEFAULT 'new'");
+        expect(definition(&Setting::text, std::string_view{"new"}) == "TEXT NOT NULL DEFAULT 'new'");
+        expect(definition(&Setting::note, "new") == "TEXT DEFAULT 'new'");
+    };
+
+    "a string default with a NUL byte is refused instead of cutting the statement"_test = [] {
+        using ddl_fixture::definition;
+        using ddl_fixture::Setting;
+
+        expect(throws<std::invalid_argument>([] { (void)definition(&Setting::text, std::string("a\0b", 3)); }));
+    };
+
+    "a floating-point default keeps its value"_test = [] {
+        using ddl_fixture::definition;
+        using ddl_fixture::Setting;
+
+        expect(definition(&Setting::number, 1e-9) == "FLOAT8 NOT NULL DEFAULT 1e-09");
+        expect(definition(&Setting::number, 0.1) == "FLOAT8 NOT NULL DEFAULT 0.1");
+        expect(definition(&Setting::number, 3) == "FLOAT8 NOT NULL DEFAULT 3");
+        expect(definition(&Setting::number, std::numeric_limits<double>::infinity()) ==
+               "FLOAT8 NOT NULL DEFAULT 'Infinity'");
+    };
+
+    "integer and bool defaults are written as SQL literals"_test = [] {
+        using ddl_fixture::definition;
+        using ddl_fixture::Setting;
+
+        expect(definition(&Setting::count, -5) == "BIGINT NOT NULL DEFAULT -5");
+        expect(definition(&Setting::flag, true) == "BOOLEAN NOT NULL DEFAULT TRUE");
+    };
+
+    "a default out of the column's range is refused"_test = [] {
+        struct Small {
+            std::int16_t value{};
+        };
+        const auto table =
+            atlas::make_table<Small>("small", atlas::make_column("value", &Small::value, atlas::default_value(40000)));
+
+        expect(throws<std::invalid_argument>([&] { (void)atlas::create_table_sql(table); }));
+    };
+
+    "an enum column uses its underlying integer"_test = [] {
+        using ddl_fixture::definition;
+        using ddl_fixture::Level;
+        using ddl_fixture::Setting;
+
+        expect(definition(&Setting::level, Level::high) == "SMALLINT NOT NULL DEFAULT '2'");
+    };
+
+    "a default of any type with a codec can be written"_test = [] {
+        using ddl_fixture::definition;
+        using ddl_fixture::Setting;
+
+        expect(definition(&Setting::at, std::chrono::system_clock::time_point{}) ==
+               "TIMESTAMPTZ NOT NULL DEFAULT '1970-01-01T00:00:00.000000Z'");
+        expect(definition(&Setting::bytes, std::vector<std::uint8_t>{1, 255}) ==
+               R"(BYTEA NOT NULL DEFAULT E'\\x01ff')");
+    };
+
+    "create_schema_sql adds foreign keys after every table exists"_test = [] {
+        const auto schema = atlas::make_schema<ddl_fixture::Employee, ddl_fixture::Team>();
+
+        const std::vector<std::string> statements = atlas::create_schema_sql(schema);
+
+        expect((statements.size() == 4_ul) >> fatal);
+        expect(statements[0] == "CREATE TABLE \"employees\" (\n"
+                                "  \"id\" BIGINT NOT NULL PRIMARY KEY,\n"
+                                "  \"team_id\" BIGINT NOT NULL\n"
+                                ");");
+        expect(statements[1] == "CREATE TABLE \"app\".\"teams\" (\n"
+                                "  \"id\" BIGINT NOT NULL PRIMARY KEY,\n"
+                                "  \"lead_id\" BIGINT\n"
+                                ");");
+        expect(statements[2] ==
+               R"(ALTER TABLE "employees" ADD FOREIGN KEY ("team_id") REFERENCES "app"."teams"("id");)");
+        expect(statements[3] ==
+               R"(ALTER TABLE "app"."teams" ADD FOREIGN KEY ("lead_id") REFERENCES "employees"("id");)");
     };
 
     "a generated integer column becomes an identity column"_test = [] {

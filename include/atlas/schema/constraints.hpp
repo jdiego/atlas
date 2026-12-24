@@ -17,6 +17,7 @@
 // in column_t — there is no special "constraint list" wrapper needed.
 
 #include <concepts>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -55,9 +56,16 @@ constexpr auto not_null()    noexcept -> not_null_t    { return {}; }
 constexpr auto unique()      noexcept -> unique_t      { return {}; }
 constexpr auto generated() noexcept -> generated_t { return {}; }
 
-template<typename T>
-constexpr auto default_value(T&& v) -> default_value_t<std::remove_cvref_t<T>> {
-    return { std::forward<T>(v) };
+// A string literal is kept as a view, like the names in a mapping, so it can be
+// part of a constexpr mapping whatever its length.
+template <typename T>
+[[nodiscard]] constexpr auto default_value(T &&v) {
+    using value_type = std::remove_cvref_t<T>;
+    if constexpr (!std::is_class_v<value_type> && std::is_convertible_v<T, std::string_view>) {
+        return default_value_t<std::string_view>{v};
+    } else {
+        return default_value_t<value_type>{std::forward<T>(v)};
+    }
 }
 
 // Usage: atlas::references<RefEntity>(&RefEntity::member)

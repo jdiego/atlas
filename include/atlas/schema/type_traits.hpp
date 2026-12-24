@@ -18,9 +18,12 @@
 
 #include <array>
 #include <chrono>
+#include <concepts>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace atlas {
@@ -108,6 +111,39 @@ template<>
 struct pg_type<pg_uuid> {
     static constexpr std::string_view sql_name = "UUID";
     static constexpr pg_oid           oid       = 2950;
+};
+
+namespace detail {
+
+// The smallest mapped type that holds every value of the integer Underlying, or
+// void when PostgreSQL has none.
+template <typename Underlying>
+[[nodiscard]] consteval auto enum_storage() {
+    constexpr auto bytes = sizeof(Underlying) * (std::is_signed_v<Underlying> ? 1 : 2);
+    if constexpr (std::same_as<Underlying, bool>) {
+        return std::type_identity<bool>{};
+    } else if constexpr (bytes <= sizeof(std::int16_t)) {
+        return std::type_identity<std::int16_t>{};
+    } else if constexpr (bytes <= sizeof(std::int32_t)) {
+        return std::type_identity<std::int32_t>{};
+    } else if constexpr (bytes <= sizeof(std::int64_t)) {
+        return std::type_identity<std::int64_t>{};
+    } else {
+        return std::type_identity<void>{};
+    }
+}
+
+template <typename Enum>
+using enum_storage_t = typename decltype(enum_storage<std::underlying_type_t<Enum>>())::type;
+
+} // namespace detail
+
+// An enum is stored as its underlying integer, which is how postgres_codec reads
+// and writes it. Specialize both for an enum that is stored another way.
+template <typename T>
+    requires(std::is_enum_v<T> && !std::is_void_v<detail::enum_storage_t<T>>)
+struct pg_type<T> : pg_type<detail::enum_storage_t<T>> {
+    using underlying_type = std::underlying_type_t<T>;
 };
 
 // ---------------------------------------------------------------------------

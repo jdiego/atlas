@@ -65,9 +65,19 @@ constexpr auto schema = atlas::make_schema<app::User>();
 
 `std::optional<T>` represents a nullable database value. A non-optional member is emitted as `NOT NULL` by the DDL metadata path.
 
+`default_value(v)` sets the default of a column. It follows the rules of a query value: `v` must convert to the column's type and fit in it. An enum column is stored as its underlying integer; an enum with its own `postgres_codec` also needs its own `pg_type`.
+
 Atlas quotes every table and column name, so reserved words work and names are case-sensitive: `"Users"` and `"users"` are different tables. Write a schema-qualified table as `"app.users"`; a dot always separates schema from table.
 
-`mapping_of<T>()` rejects an invalid mapping at compile time: duplicate column names, a member mapped twice, an optional primary key, more than one primary key, or a foreign key whose type differs from the column it references.
+`mapping_of<T>()` rejects an invalid mapping at compile time: duplicate column names, a member mapped twice, an optional primary key, more than one primary key, a foreign key whose type differs from the column it references, or a default that the column cannot hold.
+
+`create_table_sql(mapping_of<T>())` writes one table, and the tables it references must exist already. `create_schema_sql(schema)` returns the statements for a whole schema, in the order to run them. It adds foreign keys last, so tables can be registered in any order and can reference each other:
+
+```cpp
+for (const auto& statement : atlas::create_schema_sql(schema)) {
+    // Run each one, ideally all in one transaction.
+}
+```
 
 ## Configure the runtime
 

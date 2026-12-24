@@ -53,8 +53,17 @@ its `default_value()` when one is mapped; any other non-integer generated column
 is rejected at compile time.
 
 `mapping_of` statically rejects duplicate column names, duplicate members,
-optional primary keys, more than one primary key, and foreign keys whose type
-differs from the referenced column (ignoring nullability).
+optional primary keys, more than one primary key, foreign keys whose type
+differs from the referenced column (ignoring nullability), and a
+`default_value()` that is repeated, does not convert to the column's type, or is
+out of its range. Defaults are written through `postgres_codec<T>`, so a default
+and a parameter store the same value.
+
+A foreign key in generated DDL is resolved through the `atlas_mapping` of the
+entity it references, or through a storage that registers it.
+`create_schema_sql()` creates every table before any foreign key, so their order
+does not matter. An enum column uses the smallest PostgreSQL integer that holds
+its underlying type.
 
 `postgres_codec<T>` is the customization point for text-protocol binding and
 decoding. Built-ins cover bool, fixed-width signed integers, floating-point,

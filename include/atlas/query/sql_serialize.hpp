@@ -12,12 +12,10 @@
 //     unmapped column with "/* ERROR: ... */" and does not show a value that
 //     could not be encoded.
 
-#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -51,18 +49,6 @@ namespace atlas {
 enum class column_style : std::uint8_t { qualified, bare };
 
 namespace detail {
-
-// Whether Target can hold value, up to the rounding of a floating-point type.
-template <typename Target, typename T>
-[[nodiscard]] auto holds_value(T value) -> bool {
-    if constexpr (std::integral<T>) {
-        return std::in_range<Target>(value);
-    } else if constexpr (sizeof(T) > sizeof(Target)) {
-        return !std::isfinite(value) || std::abs(value) <= static_cast<T>(std::numeric_limits<Target>::max());
-    } else {
-        return true;
-    }
-}
 
 // Identifies a source at runtime by the address of its variable. It is not const,
 // so that a linker cannot merge the variables of two sources.
