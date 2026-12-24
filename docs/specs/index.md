@@ -12,3 +12,4 @@
 | [SPEC-0006](SPEC-0006-phase-3-joins-projections-aggregates.md) | Phase 3 Joins, Projections and Aggregates | Delivered | data-mapper, queries | include/atlas/runtime, include/atlas/query, include/atlas/postgres | [#38](https://github.com/jdiego/atlas/issues/38) |
 | [SPEC-0007](SPEC-0007-array-parameters-for-in.md) | Array Parameters for in() | Approved | queries | include/atlas/query, include/atlas/postgres | None |
 | [SPEC-0008](SPEC-0008-cpp26-baseline.md) | C++26 Baseline | Delivered | build, ci | CMakeLists.txt, cmake, test, standalone, benchmark, Makefile, .github/workflows, README.md, CLAUDE.md | [#31](https://github.com/jdiego/atlas/issues/31) |
+| [SPEC-0009](SPEC-0009-migration-files-for-three-databases.md) | Migration Files That Work for PostgreSQL, MySQL and SQLite | Approved | data-mapper, migrations | include/atlas/schema | None |
