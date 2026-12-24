@@ -7,6 +7,7 @@
 // of them would make a mixed-case name refer to two different objects.
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -27,14 +28,25 @@ namespace atlas::detail {
     return quoted;
 }
 
-// Quotes a possibly schema-qualified table name: app.users -> "app"."users".
-// A dot always separates schema from table, so it cannot be part of either name.
-[[nodiscard]] inline auto quote_table_name(std::string_view name) -> std::string {
+struct table_name_parts {
+    std::optional<std::string_view> schema;
+    std::string_view table;
+};
+
+// Splits a possibly schema-qualified table name. A dot always separates schema
+// from table, so it cannot be part of either name.
+[[nodiscard]] constexpr auto split_table_name(std::string_view name) -> table_name_parts {
     const auto separator = name.find('.');
     if (separator == std::string_view::npos) {
-        return quote_identifier(name);
+        return {std::nullopt, name};
     }
-    return quote_identifier(name.substr(0, separator)) + "." + quote_identifier(name.substr(separator + 1));
+    return {name.substr(0, separator), name.substr(separator + 1)};
+}
+
+// Quotes a possibly schema-qualified table name: app.users -> "app"."users".
+[[nodiscard]] inline auto quote_table_name(std::string_view name) -> std::string {
+    const auto [schema, table] = split_table_name(name);
+    return schema ? quote_identifier(*schema) + "." + quote_identifier(table) : quote_identifier(table);
 }
 
 } // namespace atlas::detail

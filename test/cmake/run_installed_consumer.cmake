@@ -122,7 +122,7 @@ endif()
 execute_process(
     COMMAND
         "${CMAKE_COMMAND}" --build "${ATLAS_CONSUMER_BINARY_DIR}"
-        --target atlas_installed_consumer
+        --target atlas_installed_consumer atlas_installed_migrate_consumer
         --config "${ATLAS_BUILD_CONFIG}"
         --parallel "${ATLAS_CONSUMER_BUILD_JOBS}"
     RESULT_VARIABLE build_result

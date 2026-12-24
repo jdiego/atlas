@@ -79,6 +79,23 @@ for (const auto& statement : atlas::create_schema_sql(schema)) {
 }
 ```
 
+### Describe a schema at run time
+
+`atlas::migrate::describe(schema)` returns the same schema as ordinary values: tables, columns, defaults and constraints. It is the first part of the migrations planned for Atlas, and lives in its own CMake target, `atlas::migrate`, so an application that links only `atlas::atlas` does not get it.
+
+```cpp
+#include <atlas/migrate/describe.hpp>
+
+const auto described = atlas::migrate::describe(schema);
+if (!described) {
+    std::cerr << described.error().message << '\n';
+}
+```
+
+It returns an error, and does not throw, when the mapping cannot become a valid schema. That includes the checks of `mapping_of<T>()`, which a table passed directly to `make_storage()` skips.
+
+Column types are described under the names that PostgreSQL reports, such as `double precision` for `FLOAT8`. Atlas knows these names for the types it maps itself and for other common ones, such as `VARCHAR(80)`, `NUMERIC(10,2)` and `JSONB`. For any other type, write the `sql_name` of your `pg_type` exactly as PostgreSQL reports it, because Atlas cannot ask the server: `bit varying(5)`, not `VARBIT(5)`. `SELECT format_type(atttypid, atttypmod) FROM pg_attribute` shows the name for an existing column.
+
 ## Configure the runtime
 
 ```cpp

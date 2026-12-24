@@ -20,4 +20,10 @@ expect_rejected(default_range "a default_value() is out of range for its column"
 expect_rejected(unresolved_reference "pass a storage that registers the referenced entity")
 expect_rejected(enum_codec_only "an enum with its own postgres_codec also needs its own pg_type")
 
+set(ATLAS_CASES_SOURCE "${CMAKE_CURRENT_LIST_DIR}/invalid-mapping/describe.cpp")
+expect_accepted(described)
+expect_rejected(described_generated_type "a generated column without a default_value() must be")
+expect_rejected(described_unregistered_reference "Entity is not registered in this storage.")
+expect_rejected(described_enum_codec_only "an enum with its own postgres_codec also needs its own pg_type")
+
 report_cases()

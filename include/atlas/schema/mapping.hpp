@@ -39,6 +39,8 @@ template<typename Entity>
     using entity_type = std::remove_cvref_t<Entity>;
     using checks = detail::table_checks<decltype(detail::adl_mapping(static_cast<entity_type *>(nullptr)))>;
 
+    // atlas::migrate::describe() repeats these checks at runtime, because
+    // make_storage() skips them.
     static_assert(!detail::has_duplicate_column_name(detail::adl_mapping(static_cast<entity_type *>(nullptr))),
                   "invalid atlas_mapping: two columns share the same name");
     static_assert(!detail::has_duplicate_member(detail::adl_mapping(static_cast<entity_type *>(nullptr))),
