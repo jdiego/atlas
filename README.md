@@ -242,7 +242,7 @@ atlas::session db{database};
 
 ## CRUD
 
-All CRUD calls must be awaited. Each successful insert returns a new materialized object; it does not mutate its argument.
+All CRUD calls must be awaited: nothing is sent before that. Each successful insert returns a new materialized object; it does not mutate its argument.
 
 ```cpp
 boost::asio::awaitable<atlas::pg_expected<void>> create_user(atlas::session& db) {
@@ -297,6 +297,14 @@ The initial CRUD contract is:
 Every user value is sent as a PostgreSQL parameter. CRUD SQL does not concatenate values into statements.
 
 A key is never narrowed: one that does not fit the mapped integer type returns `pg::errc::invalid_argument`.
+
+A CRUD call reads its argument before it returns. The argument may change or be destroyed before the call is awaited, so a temporary is safe here too:
+
+```cpp
+boost::asio::co_spawn(io, db.insert(app::User{.name = "Ada"}), done);
+```
+
+The object that runs the operation must stay alive, and must not be moved, until the operation finishes. That is the session and its `database`, or the transaction handle.
 
 Phase 1 requires exactly one mapped primary key for these operations. Composite primary keys are reserved for a later phase.
 
@@ -530,7 +538,9 @@ PostgreSQL fixes the types of a statement when it prepares it, so a schema chang
 
 A `select()` that compares a value with a column or aggregate it does not return, in `where()`, an `ON` condition, or `having()`, is not kept either, for the same reason: `select(&app::User::name).where(atlas::col(&app::User::active) == true)` is parsed on every call, and also returning `&app::User::active` lets it be kept. An aggregate over a column does not count as returning it.
 
-`execute()` with your own SQL does not use the cache. `execute_prepared()` does, and takes the same arguments. Return the columns that its parameters are written to or compared with, so that PostgreSQL can detect a change of their types.
+`execute()` and `execute_prepared()`, on `pool`, `database`, a connection, or a transaction, run your own SQL. They do not copy it: the SQL, the parameters, and the object that runs them must stay alive, and in place, until the operation finishes.
+
+`execute()` does not use the cache. `execute_prepared()` does, and takes the same arguments. Return the columns that its parameters are written to or compared with, so that PostgreSQL can detect a change of their types.
 
 To measure the effect on your server, build the benchmark:
 

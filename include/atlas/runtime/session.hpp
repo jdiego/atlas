@@ -45,13 +45,14 @@ template<typename Executor>
                      pg::errc::multiple_rows};
 }
 
-template<typename Entity, typename Executor>
-[[nodiscard]] auto execute_insert(Executor &executor, const Entity &entity) -> pg_awaitable<Entity> {
-    auto command = make_insert_command(entity);
-    if (!command) {
-        co_return std::unexpected(command.error());
-    }
-    auto result = co_await execute_command(executor, *command);
+// The functions below finish the operations of session and session_transaction.
+// Like read_affected_rows(), each takes the pending result by value, so the
+// awaitable owns its SQL and parameters and does not refer to the entity or the
+// key that they came from.
+
+template <typename Entity>
+[[nodiscard]] auto read_inserted(pg_awaitable<pg::result> pending) -> pg_awaitable<Entity> {
+    auto result = co_await std::move(pending);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -66,13 +67,9 @@ template<typename Entity, typename Executor>
     co_return std::move(*decoded);
 }
 
-template<typename Entity, typename Key, typename Executor>
-[[nodiscard]] auto execute_find(Executor &executor, const Key &key) -> pg_awaitable<std::optional<Entity>> {
-    auto command = make_find_command<Entity>(key);
-    if (!command) {
-        co_return std::unexpected(command.error());
-    }
-    auto result = co_await execute_command(executor, *command);
+template <typename Entity>
+[[nodiscard]] auto read_found(pg_awaitable<pg::result> pending) -> pg_awaitable<std::optional<Entity>> {
+    auto result = co_await std::move(pending);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -90,9 +87,9 @@ template<typename Entity, typename Key, typename Executor>
     co_return std::optional<Entity>{std::move(*decoded)};
 }
 
-template<typename Entity, typename Key, typename Executor>
-[[nodiscard]] auto execute_get(Executor &executor, const Key &key) -> pg_awaitable<Entity> {
-    auto found = co_await execute_find<Entity>(executor, key);
+template <typename Entity>
+[[nodiscard]] auto require_found(pg_awaitable<std::optional<Entity>> pending) -> pg_awaitable<Entity> {
+    auto found = co_await std::move(pending);
     if (!found) {
         co_return std::unexpected(found.error());
     }
@@ -102,13 +99,8 @@ template<typename Entity, typename Key, typename Executor>
     co_return std::move(**found);
 }
 
-template<typename Entity, typename Executor>
-[[nodiscard]] auto execute_update(Executor &executor, const Entity &entity) -> pg_awaitable<void> {
-    auto command = make_update_command(entity);
-    if (!command) {
-        co_return std::unexpected(command.error());
-    }
-    auto result = co_await execute_command(executor, *command);
+[[nodiscard]] inline auto require_updated(pg_awaitable<pg::result> pending) -> pg_awaitable<void> {
+    auto result = co_await std::move(pending);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -121,29 +113,8 @@ template<typename Entity, typename Executor>
     co_return std::expected<void, pg::error>{};
 }
 
-template<typename Entity, typename Key, typename Executor>
-[[nodiscard]] auto execute_remove(Executor &executor, const Key &key) -> pg_awaitable<bool> {
-    auto command = make_remove_command<Entity>(key);
-    if (!command) {
-        co_return std::unexpected(command.error());
-    }
-    auto result = co_await execute_command(executor, *command);
-    if (!result) {
-        co_return std::unexpected(result.error());
-    }
-    if (result->rows() > 1) {
-        co_return std::unexpected(row_count_error("remove", result->rows()));
-    }
-    co_return result->rows() == 1;
-}
-
-template<typename Entity, typename Executor>
-[[nodiscard]] auto execute_remove_entity(Executor &executor, const Entity &entity) -> pg_awaitable<bool> {
-    auto command = make_remove_command(entity);
-    if (!command) {
-        co_return std::unexpected(command.error());
-    }
-    auto result = co_await execute_command(executor, *command);
+[[nodiscard]] inline auto read_removed(pg_awaitable<pg::result> pending) -> pg_awaitable<bool> {
+    auto result = co_await std::move(pending);
     if (!result) {
         co_return std::unexpected(result.error());
     }
@@ -155,6 +126,12 @@ template<typename Entity, typename Executor>
 
 } // namespace detail
 
+// Runs typed operations on a database.
+//
+// insert, find, get, update and remove read their argument before they return, so
+// it may change or be destroyed after the call. Nothing is sent until the
+// awaitable is awaited, and an argument that cannot be encoded is reported as its
+// result. The session and its database must stay alive until it finishes.
 class session {
 public:
     explicit session(database &database) noexcept : database_{&database} {
@@ -165,50 +142,32 @@ public:
 
     template<mapped_entity Entity>
     [[nodiscard]] auto insert(const Entity &entity) -> pg_awaitable<Entity> {
-        if (active_transaction_) {
-            co_return std::unexpected(transaction_active_error());
-        }
-        co_return co_await detail::execute_insert(*database_, entity);
+        return detail::read_inserted<Entity>(run(detail::make_insert_command(entity)));
     }
 
     template<mapped_entity Entity, typename Key>
     [[nodiscard]] auto find(const Key &key) -> pg_awaitable<std::optional<Entity>> {
-        if (active_transaction_) {
-            co_return std::unexpected(transaction_active_error());
-        }
-        co_return co_await detail::execute_find<Entity>(*database_, key);
+        return detail::read_found<Entity>(run(detail::make_find_command<Entity>(key)));
     }
 
     template<mapped_entity Entity, typename Key>
     [[nodiscard]] auto get(const Key &key) -> pg_awaitable<Entity> {
-        if (active_transaction_) {
-            co_return std::unexpected(transaction_active_error());
-        }
-        co_return co_await detail::execute_get<Entity>(*database_, key);
+        return detail::require_found<Entity>(find<Entity>(key));
     }
 
     template<mapped_entity Entity>
     [[nodiscard]] auto update(const Entity &entity) -> pg_awaitable<void> {
-        if (active_transaction_) {
-            co_return std::unexpected(transaction_active_error());
-        }
-        co_return co_await detail::execute_update(*database_, entity);
+        return detail::require_updated(run(detail::make_update_command(entity)));
     }
 
     template<mapped_entity Entity, typename Key>
     [[nodiscard]] auto remove(const Key &key) -> pg_awaitable<bool> {
-        if (active_transaction_) {
-            co_return std::unexpected(transaction_active_error());
-        }
-        co_return co_await detail::execute_remove<Entity>(*database_, key);
+        return detail::read_removed(run(detail::make_remove_command<Entity>(key)));
     }
 
     template<mapped_entity Entity>
     [[nodiscard]] auto remove(const Entity &entity) -> pg_awaitable<bool> {
-        if (active_transaction_) {
-            co_return std::unexpected(transaction_active_error());
-        }
-        co_return co_await detail::execute_remove_entity(*database_, entity);
+        return detail::read_removed(run(detail::make_remove_command(entity)));
     }
 
     // Starts a query for whole entities, reading from the first. With more than
@@ -280,6 +239,11 @@ private:
     bool active_transaction_ = false;
 };
 
+// The operations of session, inside one transaction. Create it with
+// session::transaction().
+//
+// Arguments are read as in session. The handle must stay alive, and must not be
+// moved, until the awaitable of each operation finishes.
 class session_transaction {
 public:
     session_transaction(const session_transaction &) = delete;
@@ -295,32 +259,32 @@ public:
 
     template<mapped_entity Entity>
     [[nodiscard]] auto insert(const Entity &entity) -> pg_awaitable<Entity> {
-        co_return co_await detail::execute_insert(transaction_, entity);
+        return detail::read_inserted<Entity>(run(detail::make_insert_command(entity)));
     }
 
     template<mapped_entity Entity, typename Key>
     [[nodiscard]] auto find(const Key &key) -> pg_awaitable<std::optional<Entity>> {
-        co_return co_await detail::execute_find<Entity>(transaction_, key);
+        return detail::read_found<Entity>(run(detail::make_find_command<Entity>(key)));
     }
 
     template<mapped_entity Entity, typename Key>
     [[nodiscard]] auto get(const Key &key) -> pg_awaitable<Entity> {
-        co_return co_await detail::execute_get<Entity>(transaction_, key);
+        return detail::require_found<Entity>(find<Entity>(key));
     }
 
     template<mapped_entity Entity>
     [[nodiscard]] auto update(const Entity &entity) -> pg_awaitable<void> {
-        co_return co_await detail::execute_update(transaction_, entity);
+        return detail::require_updated(run(detail::make_update_command(entity)));
     }
 
     template<mapped_entity Entity, typename Key>
     [[nodiscard]] auto remove(const Key &key) -> pg_awaitable<bool> {
-        co_return co_await detail::execute_remove<Entity>(transaction_, key);
+        return detail::read_removed(run(detail::make_remove_command<Entity>(key)));
     }
 
     template<mapped_entity Entity>
     [[nodiscard]] auto remove(const Entity &entity) -> pg_awaitable<bool> {
-        co_return co_await detail::execute_remove_entity(transaction_, entity);
+        return detail::read_removed(run(detail::make_remove_command(entity)));
     }
 
     // Starts a query for whole entities, reading from the first. With more than

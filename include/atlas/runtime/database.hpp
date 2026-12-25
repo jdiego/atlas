@@ -17,12 +17,15 @@ public:
     database(const database &) = delete;
     auto operator=(const database &) -> database & = delete;
 
+    // Keeps references: `sql`, `parameters`, the values they point to and the pool
+    // must stay alive until the awaitable finishes.
     [[nodiscard]] auto execute(std::string_view sql, std::span<const char *const> parameters)
         -> pg_awaitable<pg::result> {
         return connections_->execute(sql, parameters);
     }
 
-    // As execute(), reusing a statement prepared on the connection that runs it.
+    // As execute(), with the same references, reusing a statement prepared on the
+    // connection that runs it.
     [[nodiscard]] auto execute_prepared(std::string_view sql, std::span<const char *const> parameters)
         -> pg_awaitable<pg::result> {
         return connections_->execute_prepared(sql, parameters);

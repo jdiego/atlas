@@ -75,11 +75,13 @@ public:
 
     // Convenience: send_query + loop receive() until nullopt.
     // Returns the last non-null result or an error.
+    // Keeps references: `sql`, `params`, the values they point to and this object
+    // must stay alive until the awaitable finishes.
     [[nodiscard]] pg_awaitable<pg::result> execute(std::string_view sql, std::span<const char *const> params);
 
     // As execute(), for a single command that will run again with the same text:
     // the server parses it once per connection. With a cache of size zero it is
-    // execute().
+    // execute(). It keeps the same references.
     //
     // A cached statement can go out of date, because the server fixes the types
     // of its parameters and results when it prepares it. When the server rejects

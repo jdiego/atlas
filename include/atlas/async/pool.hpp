@@ -48,11 +48,13 @@ public:
 
     [[nodiscard]] asio::awaitable<std::expected<std::optional<pg::result>, pg::error>> receive();
 
+    // Keeps references: `sql`, `params`, the values they point to and this object
+    // must stay alive until the awaitable finishes.
     [[nodiscard]] asio::awaitable<std::expected<pg::result, pg::error>> execute(std::string_view sql,
                                                                                 std::span<const char *const> params);
 
-    // As execute(), reusing a statement prepared on this connection. See
-    // async_connection::execute_prepared.
+    // As execute(), with the same references, reusing a statement prepared on this
+    // connection. See async_connection::execute_prepared.
     [[nodiscard]] pg_awaitable<pg::result> execute_prepared(std::string_view sql, std::span<const char *const> params);
 
     // Asks the server to abort the query currently in flight. Cancelling the
@@ -96,10 +98,13 @@ public:
     [[nodiscard]] asio::awaitable<std::expected<transaction, pg::error>> begin(transaction_options options = {});
 
     // Convenience: acquire + execute + release.
+    // Keeps references: `sql`, `params`, the values they point to and this pool
+    // must stay alive until the awaitable finishes.
     [[nodiscard]] asio::awaitable<std::expected<pg::result, pg::error>> execute(std::string_view sql,
                                                                                 std::span<const char *const> params);
 
-    // Convenience: acquire + execute_prepared + release.
+    // Convenience: acquire + execute_prepared + release. Keeps the same
+    // references as execute().
     [[nodiscard]] pg_awaitable<pg::result> execute_prepared(std::string_view sql, std::span<const char *const> params);
 
     [[nodiscard]] std::size_t size() const noexcept;      // currently usable connections
