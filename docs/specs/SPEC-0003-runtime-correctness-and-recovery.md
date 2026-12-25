@@ -4,7 +4,7 @@
 **Date:** 2026-07-28
 **Areas:** async-runtime
 **Components:** src/async, include/atlas/async, include/atlas/pg
-**Related:** SPEC-0001, SPEC-0002, SPEC-0005
+**Related:** SPEC-0001, SPEC-0002, SPEC-0005, SPEC-0011
 **Supersedes:** None
 **Tracking:** jdiego/atlas#16
 
