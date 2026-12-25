@@ -1,12 +1,12 @@
 # SPEC-0014 — Remove Unused and Repeated Code
 
-**Status:** Approved
+**Status:** In delivery
 **Date:** 2026-12-25
 **Areas:** build, ci, data-mapper
 **Components:** CMakeLists.txt, cmake, test, .github/workflows, include/atlas/runtime, include/atlas/query, include/atlas/postgres
 **Related:** SPEC-0002, SPEC-0004, SPEC-0005, SPEC-0008, SPEC-0012
 **Supersedes:** None
-**Tracking:** None
+**Tracking:** jdiego/atlas#76
 **Approved-by:** Diego Saraiva
 
 ---
