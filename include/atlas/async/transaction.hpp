@@ -44,11 +44,13 @@ public:
     [[nodiscard]] bool is_active() const noexcept;
 
     // Executes a query within this open transaction.
+    // Keeps references: `sql`, `params` and the values they point to must stay
+    // alive until the awaitable finishes, and so must this object, unmoved.
     [[nodiscard]] asio::awaitable<std::expected<pg::result, pg::error>> execute(std::string_view sql,
                                                                                 std::span<const char *const> params);
 
-    // As execute(), reusing a statement prepared on this connection. See
-    // async_connection::execute_prepared.
+    // As execute(), with the same references, reusing a statement prepared on this
+    // connection. See async_connection::execute_prepared.
     [[nodiscard]] pg_awaitable<pg::result> execute_prepared(std::string_view sql, std::span<const char *const> params);
 
     // Sends SAVEPOINT <name>.
