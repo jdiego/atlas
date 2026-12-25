@@ -61,6 +61,12 @@ target_compile_definitions(${TEST_SUITE} PRIVATE BOOST_UT_DISABLE_MODULE)
 # Where the tests find the files they compare with.
 target_compile_definitions(${TEST_SUITE} PRIVATE ATLAS_TEST_DATA_DIR="${CMAKE_CURRENT_LIST_DIR}/data")
 
+# The tests of generated migrations also run them with psql, as SPEC-0010 says, and skip that without one.
+find_program(ATLAS_TEST_PSQL_EXECUTABLE psql HINTS "${ATLAS_LIBPQ_PREFIX}/bin")
+target_compile_definitions(
+    ${TEST_SUITE} PRIVATE ATLAS_TEST_PSQL="$<$<BOOL:${ATLAS_TEST_PSQL_EXECUTABLE}>:${ATLAS_TEST_PSQL_EXECUTABLE}>"
+)
+
 # ######################################################################################################################
 # Enable compiler warnings
 # ######################################################################################################################
