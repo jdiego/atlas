@@ -46,10 +46,10 @@
         {
             "name": "asan",
             "displayName": "Debug + AddressSanitizer",
-            "description": "Debug build with ASan and UBSan",
+            "description": "Debug build with ASan and UBSan; a report from either stops the program",
             "inherits": "dev",
             "cacheVariables": {
-                "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer"
+                "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
             }
         },
         {
