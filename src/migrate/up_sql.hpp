@@ -37,6 +37,13 @@ struct section {
 // Whether the file asks to run outside a transaction.
 [[nodiscard]] auto runs_without_transaction(std::string_view up_sql) -> bool;
 
+// Whether the file says that it drops a table or a column.
+[[nodiscard]] auto is_destructive(std::string_view up_sql) -> bool;
+
+// The lines of the file that start with `-- warning:`, which make writes above a statement
+// that can fail or rewrites a table. They are ready to print.
+[[nodiscard]] auto read_warnings(std::string_view up_sql) -> std::vector<std::string>;
+
 // What `check` finds wrong in the file, with the line of each problem. A step that is
 // not written yet is a problem too.
 [[nodiscard]] auto up_sql_problems(std::string_view up_sql) -> std::vector<std::string>;

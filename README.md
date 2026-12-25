@@ -190,35 +190,67 @@ Every command exits with 0 on success, 1 when there is a problem to fix, and 2 w
 ./build/app_migrations apply --database "host=localhost dbname=app"
 ```
 
-`apply` runs the migrations that the database does not have yet, in order, and stops at the first that fails. It needs only the program and the files, so it can run where you deploy. First it checks the files, as `check` does, but it does not compare them with the mapping.
+`apply` runs the migrations that the database does not have yet, in order, and stops at the first that fails. It needs only the program and the files, so it can run where you deploy. First it checks the files, as `check` does, but it does not compare them with the mapping. `plan`, `status` and `adopt`, below, connect to the database in the same way and check the files too.
 
-| Option of `apply` | Use |
+| Option | Use |
 | --- | --- |
 | `--database <conninfo>` | A libpq connection string or URI. Without it, libpq uses its environment variables, such as `PGHOST` and `PGDATABASE`, and its password file, as `psql` does |
 | `--directory <path>` | Where the migrations are. Without it, the `DIRECTORY` given to CMake |
-| `--lock-timeout <seconds>` | How long a statement waits for a lock on a table, because every later query on that table waits behind it. 0 waits forever. Without it, 10 |
+| `--lock-timeout <seconds>` | Only for `apply`. How long a statement waits for a lock on a table, because every later query on that table waits behind it. 0 waits forever. Without it, 10 |
 
 Other users of the machine can see the arguments of a program, so do not put a password in `--database`. Use the password file or `PGPASSWORD`. In a URI, a character such as `/` or `@` in a password has to be percent-encoded: if it is not, libpq takes part of the password for a host or a port, and its error can show that part.
 
 **What runs.** Each migration runs on a new connection, in one transaction. A migration that fails leaves nothing behind: correct its file and run `apply` again. The settings of the role apply, as with `psql`, so its `search_path` decides where a table without a schema goes. Two `apply` commands can start at once: one waits for the other, and each migration runs once. The wait uses a lock of the session, so connect to PostgreSQL directly and not through a pooler in transaction mode.
 
-**The history.** Atlas records each migration in the table `public.atlas_migrations`, with a checksum of its `up.sql`. Never edit, rename or delete a migration after it ran: `apply` then runs nothing and names the one that differs. Make a new migration instead. A database that has more migrations than the directory, such as after you go back to an older version of the application, is not an error.
+**The history.** Atlas records each migration in the table `public.atlas_migrations`, with a checksum of its `up.sql`. Never edit, rename or delete a migration after it ran: `apply`, `plan`, `status` and `adopt` then stop and name the one that differs. Make a new migration instead. A database that has more migrations than the directory, such as after you go back to an older version of the application, is not an error.
 
-**The privileges.** The first `apply` creates that table, so the role needs `CREATE` on the schema `public`, which by default only the owner of the database has. After that it needs `SELECT`, `INSERT` and `UPDATE` on the table, and whatever the migrations themselves need. The table has to belong to that role, to the owner of the database or to a superuser. `apply` refuses any other owner, because the owner of a table can add a trigger to it, and the trigger would run as the role that applies the migrations.
+**The privileges.** The first `apply` or `adopt` creates that table, so the role needs `CREATE` on the schema `public`, which by default only the owner of the database has. After that it needs `SELECT`, `INSERT` and `UPDATE` on the table, and whatever the migrations themselves need. `adopt` needs the same for the table, and `plan` and `status` only need `SELECT`. The table has to belong to that role, to the owner of the database or to a superuser. The commands refuse any other owner, because the owner of a table can add a trigger to it, and the trigger would run as the role that applies the migrations.
 
-**What `up.sql` cannot do.** It is SQL and not a `psql` script, so `\copy` and `COPY … FROM STDIN` do not work. If a statement ends the transaction, such as a `COMMIT` in the middle of a section, the database may be partly changed. Atlas then records the migration as unfinished, and `apply` runs nothing more on that database.
+**What `up.sql` cannot do.** It is SQL and not a `psql` script, so `\copy` and `COPY … FROM STDIN` do not work. If a statement ends the transaction, such as a `COMMIT` in the middle of a section, the database may be partly changed. Atlas then records the migration as unfinished, and `apply` runs nothing more on that database until a person has looked at it. When you have finished the migration by hand, record that with `adopt` and its name.
 
-`apply` cannot run a file with `-- atlas: no-transaction` yet: while one is pending, it runs nothing. It also cannot take over a database whose migrations were run in another way, because it only knows what its own table says. For such a database, keep running each new file once, in order, with `psql`:
-
-```bash
-psql -v ON_ERROR_STOP=1 -1 -f migrations/0002_add_user_phone/up.sql
-```
-
-`-1` runs the file in one transaction, and `ON_ERROR_STOP` stops at the first error, so a migration that fails changes nothing. A file with `-- atlas: no-transaction`, for example to run `CREATE INDEX CONCURRENTLY`, runs without `-1`:
+### See what a database has
 
 ```bash
-psql -v ON_ERROR_STOP=1 -f migrations/0003_index_user_phone/up.sql
+./build/app_migrations plan --database "host=localhost dbname=app"
+./build/app_migrations status --database "host=localhost dbname=app"
 ```
+
+`plan` lists the migrations that are pending, in the order that `apply` runs them. Below each one are its `-- atlas: destructive` and `-- atlas: no-transaction` lines and its `-- warning:` comments. `status` lists every migration, with the time in UTC when it finished:
+
+```
+adopted     0001_initial  2026-12-25 09:30:00 UTC
+applied     0002_add_user_phone  2026-12-25 09:31:12 UTC
+pending     0003_index_user_phone
+```
+
+Both only read, so they work for a role that cannot change anything, and they do not create the history. The exit status of `status` says whether a database is ready for this version of the application:
+
+| State | `plan` | `status` | `apply` |
+| --- | --- | --- | --- |
+| Nothing is pending | 0 | 0 | 0 |
+| Some migrations are pending | 0 | 1 | 0 if all of them succeed |
+| A migration is unfinished, or the history does not match the files | 1 | 1 | 1, and runs nothing |
+
+A migration is unfinished if it started and Atlas does not know that it finished. If another session is running migrations at that moment, `plan` and `status` say that it may still be running.
+
+### Start with a database that already has the tables
+
+`apply` only knows what its own table says. If the migrations of a database were run with `psql`, or its tables come from `create_schema_sql()`, tell Atlas which migration it is at. Give the full name of the newest one that the database has:
+
+```bash
+./build/app_migrations adopt 0002_add_user_phone --database "host=localhost dbname=app"
+```
+
+This records that migration and every pending one before it as applied, and runs none of them. From then on, `apply` runs only those that come after. `adopt` does not compare the tables with the migrations, so first make sure that the database has all that they do. If you adopt one too many, `apply` never runs it. For a migration that is already applied, `adopt` changes nothing.
+
+`apply` cannot run a file with `-- atlas: no-transaction` yet, for example one with `CREATE INDEX CONCURRENTLY`: while one is pending, it runs nothing. Until it can, run that file with `psql`, and then record it with `adopt`:
+
+```bash
+psql -v ON_ERROR_STOP=1 -d app -f migrations/0003_index_user_phone/up.sql
+./build/app_migrations adopt 0003_index_user_phone --database "host=localhost dbname=app"
+```
+
+If other migrations are pending before it, run those with `psql` first, in order. Add `-1` for each of them, so that the file runs in one transaction and changes nothing if it fails.
 
 ## Configure the runtime
 

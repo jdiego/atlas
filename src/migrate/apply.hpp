@@ -12,8 +12,8 @@
 namespace atlas::migrate::detail {
 
 // Runs the pending migrations in order and stops at the first that fails. It writes to
-// `output` what it does, at once. `directory` is for when the options have none.
-[[nodiscard]] auto apply(const apply_options &options, const std::filesystem::path &directory, std::ostream &output)
+// `output` what it does, at once.
+[[nodiscard]] auto apply(const database_options &options, const std::filesystem::path &directory, std::ostream &output)
     -> std::expected<void, pg::error>;
 
 } // namespace atlas::migrate::detail

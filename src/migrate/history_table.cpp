@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace atlas::migrate::detail {
@@ -55,18 +56,26 @@ CREATE TABLE public.atlas_migrations (
 ))";
 
 constexpr std::string_view read_sql =
-    "SELECT number, name, checksum, applied_at IS NOT NULL FROM public.atlas_migrations ORDER BY number";
+    "SELECT number, name, checksum, applied_at IS NOT NULL, adopted, "
+    "pg_catalog.to_char(applied_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS \"UTC\"') "
+    "FROM public.atlas_migrations ORDER BY number";
 
 // The time is when the migration finished, not when its transaction began.
 constexpr std::string_view record_sql =
     "INSERT INTO public.atlas_migrations (number, name, checksum, adopted, applied_at) "
     "VALUES ($1, $2, $3, false, CASE WHEN $4::boolean THEN pg_catalog.clock_timestamp() END)";
 
+constexpr std::string_view record_adopted_sql =
+    "INSERT INTO public.atlas_migrations (number, name, checksum, adopted, applied_at) "
+    "VALUES ($1, $2, $3, true, pg_catalog.clock_timestamp()) "
+    "ON CONFLICT (number) DO UPDATE "
+    "SET checksum = excluded.checksum, adopted = excluded.adopted, applied_at = excluded.applied_at";
+
 [[nodiscard]] auto refused(std::string message) -> std::unexpected<pg::error> {
     return std::unexpected(pg::error{std::move(message), pg::errc::invalid_state});
 }
 
-// An empty text for NULL, which no column that is read here can have.
+// An empty text for NULL.
 [[nodiscard]] auto text_at(const pg::result &result, std::size_t row, std::size_t column) -> std::string_view {
     return result.get(row, column).value_or(std::nullopt).value_or("");
 }
@@ -75,18 +84,30 @@ constexpr std::string_view record_sql =
     return error_while(std::format("reading the history in {}", history_table), problem);
 }
 
+[[nodiscard]] auto error_in_record(const stored_migration &migration, const pg::error &problem)
+    -> std::unexpected<pg::error> {
+    return error_while(std::format("writing {} in the history", migration.folder), problem);
+}
+
 // Whether the table exists, or what stops this role or this version from using it.
-[[nodiscard]] auto find_table(pg::connection &connection) -> std::expected<bool, pg::error> {
+[[nodiscard]] auto find_table(pg::connection &connection, history_access access) -> std::expected<bool, pg::error> {
+    const bool writes = access == history_access::write;
     const auto found = connection.exec(inspect_sql);
     if (!found) {
         return error_in_history(found.error());
     }
     if (found->empty()) {
+        if (!writes) {
+            return false;
+        }
         return refused(std::format("The database has no schema public, where {} belongs.", history_table));
     }
     const auto is_true = [&](std::size_t column) { return text_at(*found, 0, column) == "t"; };
     const auto role = printable(text_at(*found, 0, 0));
     const auto kind = text_at(*found, 0, 3);
+    if (kind.empty() && !writes) {
+        return false;
+    }
     if (!is_true(1)) {
         return refused(
             std::format("The role {} needs USAGE on the schema public, for the history in {}.", role, history_table));
@@ -115,9 +136,9 @@ constexpr std::string_view record_sql =
                                    history_table, expected_columns, columns));
     }
     std::string missing;
-    for (const auto &[column, privilege] :
-         std::array{std::pair{5U, "SELECT"}, std::pair{6U, "INSERT"}, std::pair{7U, "UPDATE"}}) {
-        if (!is_true(column)) {
+    for (const auto &[column, privilege, is_needed] : std::array{
+             std::tuple{5U, "SELECT", true}, std::tuple{6U, "INSERT", writes}, std::tuple{7U, "UPDATE", writes}}) {
+        if (is_needed && !is_true(column)) {
             missing += (missing.empty() ? "" : ", ") + std::string{privilege};
         }
     }
@@ -140,8 +161,9 @@ auto checksum_of(std::string_view up_sql) -> std::string {
     return sha256_hex(text);
 }
 
-auto read_history_table(pg::connection &connection) -> std::expected<recorded_history, pg::error> {
-    const auto has_table = find_table(connection);
+auto read_history_table(pg::connection &connection, history_access access)
+    -> std::expected<recorded_history, pg::error> {
+    const auto has_table = find_table(connection, access);
     if (!has_table) {
         return std::unexpected(has_table.error());
     }
@@ -160,7 +182,9 @@ auto read_history_table(pg::connection &connection) -> std::expected<recorded_hi
         history.migrations.push_back({.number = number,
                                       .name = std::string{text_at(*rows, row, 1)},
                                       .checksum = std::string{text_at(*rows, row, 2)},
-                                      .is_finished = text_at(*rows, row, 3) == "t"});
+                                      .is_finished = text_at(*rows, row, 3) == "t",
+                                      .is_adopted = text_at(*rows, row, 4) == "t",
+                                      .applied_at = std::string{text_at(*rows, row, 5)}});
     }
     return history;
 }
@@ -170,7 +194,7 @@ auto create_history_table(pg::connection &connection) -> std::expected<void, pg:
     if (const auto created = connection.exec(create_sql); !created) {
         return error_while(std::format("creating the history in {}", history_table), created.error());
     }
-    return {};
+    return find_table(connection, history_access::write).transform([](bool) {});
 }
 
 auto record_migration(pg::connection &connection, const stored_migration &migration, bool is_finished)
@@ -179,7 +203,17 @@ auto record_migration(pg::connection &connection, const stored_migration &migrat
     const auto checksum = checksum_of(migration.up_sql);
     const std::array<pg::text_param, 4> parameters{number, migration.folder, checksum, is_finished ? "t" : "f"};
     if (const auto recorded = connection.exec_params(record_sql, parameters); !recorded) {
-        return error_while(std::format("writing {} in the history", migration.folder), recorded.error());
+        return error_in_record(migration, recorded.error());
+    }
+    return {};
+}
+
+auto record_adopted(pg::connection &connection, const stored_migration &migration) -> std::expected<void, pg::error> {
+    const auto number = std::to_string(migration.number);
+    const auto checksum = checksum_of(migration.up_sql);
+    const std::array<pg::text_param, 3> parameters{number, migration.folder, checksum};
+    if (const auto recorded = connection.exec_params(record_adopted_sql, parameters); !recorded) {
+        return error_in_record(migration, recorded.error());
     }
     return {};
 }

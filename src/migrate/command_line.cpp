@@ -5,6 +5,7 @@
 #include "history.hpp"
 #include "text.hpp"
 
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -144,18 +145,25 @@ struct text_pair {
     return failure == std::errc{} && stopped == end && seconds <= most ? std::optional{seconds} : std::nullopt;
 }
 
-[[nodiscard]] auto parse_apply(std::span<const std::string> rest) -> std::expected<command_line, pg::error> {
+[[nodiscard]] auto parse_database_command(command selected, std::string_view name, std::span<const std::string> rest)
+    -> std::expected<command_line, pg::error> {
     std::optional<std::string> database;
     std::optional<std::string> directory;
     std::optional<std::string> lock_timeout;
+    std::optional<std::string> migration;
     while (!rest.empty()) {
         const auto &option = rest.front();
-        auto *const value = option == "--database"       ? &database
-                            : option == "--directory"    ? &directory
-                            : option == "--lock-timeout" ? &lock_timeout
-                                                         : nullptr;
+        auto *const value = option == "--database"                                     ? &database
+                            : option == "--directory"                                  ? &directory
+                            : option == "--lock-timeout" && selected == command::apply ? &lock_timeout
+                                                                                       : nullptr;
         if (value == nullptr) {
-            return wrong("apply does not know the argument " + shown(option));
+            if (selected != command::adopt || option.empty() || option.starts_with('-') || migration) {
+                return wrong(std::format("{} does not know the argument {}", name, shown(option)));
+            }
+            migration = option;
+            rest = rest.subspan(1);
+            continue;
         }
         if (value->has_value()) {
             return wrong(option + " is given twice");
@@ -167,16 +175,20 @@ struct text_pair {
         rest = rest.subspan(2);
     }
 
-    command_line result{.selected = command::apply};
+    command_line result{.selected = selected};
+    if (selected == command::adopt && !migration) {
+        return wrong("adopt needs a migration, such as 0001_initial");
+    }
     if (lock_timeout) {
         const auto seconds = parse_seconds(*lock_timeout);
         if (!seconds) {
             return wrong("--lock-timeout needs a whole number of seconds, from 0 to 2147483");
         }
-        result.apply.lock_timeout_seconds = *seconds;
+        result.database.lock_timeout_seconds = *seconds;
     }
-    result.apply.database = std::move(database).value_or("");
-    result.apply.directory = std::move(directory);
+    result.database.database = std::move(database).value_or("");
+    result.database.directory = std::move(directory);
+    result.database.migration = std::move(migration).value_or("");
     return result;
 }
 
@@ -191,8 +203,12 @@ auto parse_command_line(std::span<const std::string> arguments) -> std::expected
     if (command_name == "make") {
         return parse_make(rest);
     }
-    if (command_name == "apply") {
-        return parse_apply(rest);
+    for (const auto &[name, selected] :
+         std::array{std::pair{"apply", command::apply}, std::pair{"plan", command::plan},
+                    std::pair{"status", command::status}, std::pair{"adopt", command::adopt}}) {
+        if (command_name == name) {
+            return parse_database_command(selected, name, rest);
+        }
     }
     if (command_name != "check") {
         return wrong("unknown command " + shown(command_name));

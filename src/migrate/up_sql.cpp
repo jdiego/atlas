@@ -105,6 +105,7 @@ public:
     std::vector<section> sections{{.line = 1}};
     std::vector<problem> problems{};
     std::optional<std::size_t> no_transaction_line{};
+    bool is_destructive{};
 
 private:
     void read_line(std::size_t number, std::string_view line) {
@@ -136,6 +137,7 @@ private:
         if (instruction == no_transaction_instruction && !no_transaction_line) {
             no_transaction_line = line;
         }
+        is_destructive = is_destructive || instruction == destructive_instruction;
     }
 
     void check_sections() {
@@ -207,6 +209,22 @@ auto read_sections(std::string_view up_sql) -> std::vector<section> {
 
 auto runs_without_transaction(std::string_view up_sql) -> bool {
     return reader{up_sql}.no_transaction_line.has_value();
+}
+
+auto is_destructive(std::string_view up_sql) -> bool {
+    return reader{up_sql}.is_destructive;
+}
+
+auto read_warnings(std::string_view up_sql) -> std::vector<std::string> {
+    std::vector<std::string> warnings;
+    auto rest = without_byte_order_mark(up_sql);
+    while (!rest.empty()) {
+        const auto line = without_blanks_at_end(take_line(rest));
+        if (line.starts_with("-- warning:")) {
+            warnings.push_back(is_utf8(line) && !has_control_character(line) ? std::string{line} : printable(line));
+        }
+    }
+    return warnings;
 }
 
 auto up_sql_problems(std::string_view up_sql) -> std::vector<std::string> {
