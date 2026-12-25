@@ -114,6 +114,12 @@ ut::suite<"migrate/up_sql"> migrate_up_sql_suite = [] {
                   std::string{"line 1: a file with \"-- atlas: no-transaction\" must have one section, not 2\n"}));
     };
 
+    "runs_without_transaction tells which file has the instruction"_test = [] {
+        using atlas::migrate::detail::runs_without_transaction;
+        expect(runs_without_transaction("-- why\r\n-- atlas: no-transaction \r\nVACUUM;\r\n"));
+        expect(!runs_without_transaction("-- atlas: destructive\nDROP TABLE a; -- atlas: no-transaction\n"));
+    };
+
     "every step that is not written is reported"_test = [] {
         expect(eq(problems("-- atlas: todo\n-- Fill it.\nSELECT 1;\n-- atlas: next\nSELECT 2;\n-- atlas: todo \r\n"),
                   std::string{"line 1: a step is not written yet\nline 6: a step is not written yet\n"}));

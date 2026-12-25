@@ -106,7 +106,8 @@ constexpr std::string_view snapshot_file = "schema.json";
 struct recorded_migration {
     std::string folder{};
     std::optional<std::uint64_t> number{}; // empty when the name of the folder is wrong
-    std::optional<snapshot> state{};       // empty when it cannot be read
+    std::string up_sql{};
+    std::optional<snapshot> state{}; // empty when it cannot be read
 };
 
 // Reads a directory and collects what is wrong with it. One mistake should give one
@@ -137,9 +138,14 @@ public:
             fail(printable(newest.folder + "/" + std::string{snapshot_file}) + ": " + checked.error().message);
             return refuse();
         }
-        return history{.newest = std::move(newest.folder),
-                       .newest_number = *newest.number,
-                       .contents = std::move(newest.state->contents)};
+        history result{
+            .newest = newest.folder, .newest_number = *newest.number, .contents = std::move(newest.state->contents)};
+        for (auto &migration : migrations_) {
+            result.migrations.push_back({.number = *migration.number,
+                                         .folder = std::move(migration.folder),
+                                         .up_sql = std::move(migration.up_sql)});
+        }
+        return result;
     }
 
 private:
@@ -197,6 +203,7 @@ private:
             for (const auto &problem : up_sql_problems(text)) {
                 fail(printable(name) + ", " + problem);
             }
+            migration.up_sql = text;
         });
         read(snapshot_file, [&](const std::string &name, std::string_view text) {
             if (auto state = read_snapshot(text, name)) {

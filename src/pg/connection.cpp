@@ -286,6 +286,17 @@ auto connection::connect_start(std::string_view conninfo) -> std::expected<conne
     return connection{std::move(impl)};
 }
 
+auto connection::is_valid_conninfo(std::string_view conninfo) -> bool {
+    const auto copied_conninfo = copy_c_string_argument(conninfo, "connection string");
+    if (!copied_conninfo) {
+        return false;
+    }
+
+    const std::unique_ptr<PQconninfoOption, decltype(&PQconninfoFree)> options{
+        PQconninfoParse(copied_conninfo->c_str(), nullptr), &PQconninfoFree};
+    return options != nullptr;
+}
+
 auto connection::poll_connect() -> std::expected<poll_state, error> {
     if (impl_ == nullptr) {
         return std::unexpected(make_handle_error("connection"));
@@ -496,6 +507,35 @@ auto connection::next_result() -> std::expected<std::optional<result>, error> {
     return std::optional<result>{std::move(*wrapped)};
 }
 
+auto connection::cancel_copy() -> std::expected<void, error> {
+    if (impl_ == nullptr) {
+        return std::unexpected(make_handle_error("connection"));
+    }
+
+    auto handle = impl_->ensure_open();
+    if (!handle) {
+        return std::unexpected(std::move(handle.error()));
+    }
+
+    // libpq does not say which kind of COPY is open, but this call only works for the
+    // one that waits for rows.
+    if (PQputCopyEnd(*handle, "the client does not send data") == 1) {
+        return {};
+    }
+
+    while (true) {
+        char *row = nullptr;
+        const auto length = PQgetCopyData(*handle, &row, 0);
+        PQfreemem(row);
+        if (length == -1) {
+            return {};
+        }
+        if (length < 0) {
+            return std::unexpected(make_connection_error(*handle, "failed to end a COPY"));
+        }
+    }
+}
+
 auto connection::reset() -> std::expected<void, error> {
     if (impl_ == nullptr) {
         return std::unexpected(make_handle_error("connection"));
@@ -601,6 +641,25 @@ auto connection::socket_fd() const noexcept -> int {
     }
 
     return PQsocket(impl_->handle.get());
+}
+
+auto connection::in_transaction() const noexcept -> bool {
+    if (!is_alive()) {
+        return false;
+    }
+
+    const auto status = PQtransactionStatus(impl_->handle.get());
+    return status == PQTRANS_INTRANS || status == PQTRANS_INERROR;
+}
+
+auto connection::host() const -> std::string {
+    const auto *host = impl_ == nullptr ? nullptr : PQhost(impl_->handle.get());
+    return host == nullptr ? std::string{} : std::string{host};
+}
+
+auto connection::port() const -> std::string {
+    const auto *port = impl_ == nullptr ? nullptr : PQport(impl_->handle.get());
+    return port == nullptr ? std::string{} : std::string{port};
 }
 
 } // namespace atlas::pg

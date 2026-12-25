@@ -1,12 +1,12 @@
 # SPEC-0011 — Run PostgreSQL Migrations
 
-**Status:** Approved
+**Status:** In delivery
 **Date:** 2026-12-25
 **Areas:** data-mapper, migrations
 **Components:** include/atlas/migrate, src/migrate, include/atlas/pg, src/pg
 **Related:** SPEC-0003, SPEC-0009, SPEC-0010
 **Supersedes:** None
-**Tracking:** None
+**Tracking:** jdiego/atlas#65
 **Approved-by:** Diego Saraiva
 
 ---
@@ -117,6 +117,9 @@ Also part of rule 10:
   history. Atlas grants nothing.
 - A table with other columns than these is refused, because a later version of Atlas
   may have written it.
+- A table is refused if its owner is not the role of the connection, the owner of the
+  database or a superuser. The owner can add a trigger, which runs with the privileges of
+  the role that writes in the table.
 
 11. The history must match the files: its numbers go from 1 without gaps, and each row has
     the name and the checksum of the migration with that number. The checksum of an

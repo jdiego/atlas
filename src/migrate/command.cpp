@@ -1,5 +1,6 @@
 #include "atlas/migrate/command.hpp"
 
+#include "apply.hpp"
 #include "atlas/migrate/generate.hpp"
 #include "atlas/migrate/snapshot.hpp"
 #include "checks.hpp"
@@ -221,6 +222,14 @@ auto run_command(std::span<const std::string> arguments, const std::expected<sch
     if (!options) {
         errors << options.error().message << "\n\n" << detail::usage;
         return wrong_command_line;
+    }
+    if (options->selected == detail::command::apply) {
+        // It prints what it does while it runs, because that can take long.
+        const auto applied = detail::apply(options->apply, directory, output);
+        if (!applied) {
+            errors << applied.error().message << '\n';
+        }
+        return applied ? success : problem_to_fix;
     }
     const auto result =
         options->selected == detail::command::make ? make(*options, mapping, directory) : check(mapping, directory);

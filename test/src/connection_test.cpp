@@ -6,9 +6,10 @@
 #include <boost/ut.hpp>
 #include <cstdlib>
 #include <optional>
-#include <sys/poll.h>
 #include <string>
 #include <string_view>
+#include <sys/poll.h>
+#include <utility>
 
 namespace ut = boost::ut;
 using namespace atlas::pg;
@@ -589,6 +590,114 @@ ut::suite<"connection/integration/async"> async_suite = [] {
         auto r = conn->send_query(bad);
         expect(!r);
         expect(r.error().code == errc::invalid_argument);
+    };
+};
+
+ut::suite<"connection/integration/copy"> copy_suite = [] {
+    using namespace ut;
+
+    // Sends the statements and returns the first result.
+    const auto start = [](connection &conn, std::string_view sql) {
+        expect(conn.send_query(sql).has_value() >> fatal);
+        auto first = conn.next_result();
+        expect((first.has_value() && first->has_value()) >> fatal);
+        return std::move(**first);
+    };
+
+    "cancel_copy refuses to send data, and the rest does not run"_test = [&] {
+        auto ci = test_conninfo();
+        if (!ci)
+            return;
+        auto conn = connection::connect(*ci);
+        expect(conn.has_value() >> fatal);
+        expect(conn->exec("CREATE TEMP TABLE words (word text)").has_value() >> fatal);
+
+        const auto copy = start(*conn, "COPY words FROM STDIN; SELECT 1");
+        expect(copy.status() == result_status::copy_in);
+        expect(conn->cancel_copy().has_value());
+        const auto refused = conn->next_result();
+        expect(!refused.has_value() && refused.error().sqlstate == "57014") << "query_canceled";
+        const auto end = conn->next_result();
+        expect(end.has_value() && !end->has_value());
+        expect(conn->exec("SELECT 1").has_value());
+    };
+
+    "cancel_copy drops the rows it gets, and the rest runs"_test = [&] {
+        auto ci = test_conninfo();
+        if (!ci)
+            return;
+        auto conn = connection::connect(*ci);
+        expect(conn.has_value() >> fatal);
+
+        const auto copy = start(*conn, "COPY (SELECT generate_series(1, 10000)) TO STDOUT; SELECT 7");
+        expect(copy.status() == result_status::copy_out);
+        expect(conn->cancel_copy().has_value());
+        const auto copied = conn->next_result();
+        expect((copied.has_value() && copied->has_value()) >> fatal);
+        expect((*copied)->command_tag() == "COPY 10000");
+        const auto selected = conn->next_result();
+        expect((selected.has_value() && selected->has_value()) >> fatal);
+        expect((*selected)->get(0, 0)->value() == "7");
+        const auto end = conn->next_result();
+        expect(end.has_value() && !end->has_value());
+    };
+
+    "cancel_copy without a COPY is an error"_test = [] {
+        expect(!connection{}.cancel_copy().has_value());
+        auto ci = test_conninfo();
+        if (!ci)
+            return;
+        auto conn = connection::connect(*ci);
+        expect(conn.has_value() >> fatal);
+        expect(!conn->cancel_copy().has_value());
+        expect(conn->exec("SELECT 1").has_value());
+    };
+};
+
+ut::suite<"connection/integration/in_transaction"> in_transaction_suite = [] {
+    using namespace ut;
+
+    "in_transaction follows the transaction of the server"_test = [] {
+        expect(!connection{}.in_transaction());
+        auto ci = test_conninfo();
+        if (!ci)
+            return;
+        auto conn = connection::connect(*ci);
+        expect(conn.has_value() >> fatal);
+        expect(!conn->in_transaction());
+        expect(conn->exec("BEGIN").has_value());
+        expect(conn->in_transaction());
+        expect(!conn->exec("SELECT 1/0").has_value());
+        expect(conn->in_transaction());
+        expect(conn->exec("ROLLBACK").has_value());
+        expect(!conn->in_transaction());
+    };
+};
+
+ut::suite<"connection/unit/conninfo"> conninfo_suite = [] {
+    using namespace ut;
+
+    "is_valid_conninfo tells what libpq can parse"_test = [] {
+        for (const auto conninfo :
+             {""sv, "host=localhost password='a b'"sv, "postgresql://ana:a%2Fb@localhost/app"sv}) {
+            expect(connection::is_valid_conninfo(conninfo)) << conninfo;
+        }
+        for (const auto conninfo :
+             {"app"sv, "password='a"sv, "passwort=a"sv, "postgresql://ana:%zz@localhost/app"sv, "host=a\0b"sv}) {
+            expect(!connection::is_valid_conninfo(conninfo)) << conninfo;
+        }
+    };
+
+    "host and port say where the connection is"_test = [] {
+        expect(connection{}.host().empty());
+        expect(connection{}.port().empty());
+        auto ci = test_conninfo();
+        if (!ci)
+            return;
+        const auto conn = connection::connect(*ci);
+        expect(conn.has_value() >> fatal);
+        expect(!conn->host().empty());
+        expect(!conn->port().empty());
     };
 };
 

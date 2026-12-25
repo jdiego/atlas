@@ -292,6 +292,13 @@ target_sources(
     FILES ${migrate_headers}
 )
 target_link_libraries(${MIGRATE_TARGET} PUBLIC ${PROJECT_NAME_LOWERCASE})
+# It is installed next to the library it uses, and has to find it by itself: on Linux the
+# run path of a program does not apply to the dependencies of a library.
+if(APPLE)
+    set_property(TARGET ${MIGRATE_TARGET} APPEND PROPERTY INSTALL_RPATH "@loader_path")
+else()
+    set_property(TARGET ${MIGRATE_TARGET} APPEND PROPERTY INSTALL_RPATH "$ORIGIN")
+endif()
 include(cmake/AtlasAddMigrations.cmake)
 
 if(CMAKE_SKIP_INSTALL_RULES)
