@@ -1,12 +1,12 @@
 # SPEC-0015 — Neutral Names for Errors
 
-**Status:** Approved
+**Status:** In delivery
 **Date:** 2026-12-25
 **Areas:** async-runtime, data-mapper
 **Components:** include/atlas/pg, include/atlas/async, include/atlas/atlas.hpp, README.md
 **Related:** SPEC-0004, SPEC-0009
 **Supersedes:** None
-**Tracking:** None
+**Tracking:** jdiego/atlas#89
 **Approved-by:** Diego Saraiva
 
 ---
