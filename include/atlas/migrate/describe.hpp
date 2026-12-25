@@ -146,9 +146,9 @@ template <typename Column, typename Storage>
                                      .default_value = *std::move(default_value)});
         // PostgreSQL creates no unique constraint for a primary key that is also unique.
         if constexpr (checks::is_primary_key) {
-            described.primary_key = key_constraint{{name}};
+            described.primary_key = key_constraint{.columns = {name}};
         } else if constexpr (Column::template has_constraint<unique_t>()) {
-            described.unique.push_back({{name}});
+            described.unique.push_back({.columns = {name}});
         }
         described.foreign_keys.append_range(*std::move(foreign_keys));
         return {};
@@ -184,6 +184,7 @@ template <typename Table, typename Storage>
 } // namespace detail
 
 // Tables, columns and constraints come in the order of the storage and the mapping.
+// Constraints have no names.
 template <typename... Tables>
 [[nodiscard]] auto describe(const storage_t<Tables...> &storage) -> std::expected<schema, pg::error> {
     schema described;
