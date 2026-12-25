@@ -257,6 +257,7 @@ SELECT 'this step is not written yet'::integer;
     - For a primary key or unique constraint, a name is taken by any table or constraint.
       For a foreign key, only by a constraint.
     - Names in the old and in the new schema both count.
+    - A primary key that moves to other columns is the same constraint, and keeps its name.
     - Numbers are given table by table in the order of rule 13: first every primary key and
       unique constraint, then every foreign key.
 

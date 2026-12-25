@@ -1,9 +1,10 @@
 // The part of the installed-package contract that needs atlas::migrate: it
-// describes a mapping, then writes and reads its snapshot, through the installed
-// headers and library. The build also checks that this file does not link with
-// atlas::atlas alone.
+// describes a mapping, generates its first migration, then writes and reads its
+// snapshot, through the installed headers and library. The build also checks that
+// this file does not link with atlas::atlas alone.
 
 #include "atlas/migrate/describe.hpp"
+#include "atlas/migrate/generate.hpp"
 #include "atlas/migrate/snapshot.hpp"
 
 #include <cstdint>
@@ -38,8 +39,13 @@ auto main() -> int {
         return EXIT_FAILURE;
     }
 
-    atlas::migrate::snapshot snapshot{.contents = *described};
-    snapshot.contents.tables.front().primary_key->name = "notes_pkey";
+    const auto migration = atlas::migrate::generate_migration({}, *described);
+    if (!migration || !migration->up_sql.starts_with("CREATE TABLE \"notes\" (")) {
+        std::cerr << "installed consumer: generate_migration did not create the table\n";
+        return EXIT_FAILURE;
+    }
+
+    const atlas::migrate::snapshot snapshot{.contents = migration->contents};
     const auto text = atlas::migrate::write_snapshot(snapshot);
     if (!text) {
         std::cerr << "installed consumer: write_snapshot failed: " << text.error().message << '\n';
