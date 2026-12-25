@@ -61,6 +61,26 @@ struct source_alias {
     std::string alias;
 };
 
+// Adds an element to an array in PostgreSQL's text form, {"a","b"}. Quoting every
+// element keeps spaces, commas, braces and the word NULL as they are.
+inline void append_array_element(std::string &array, const sql_parameter &element) {
+    if (array.size() > 1) {
+        array += ',';
+    }
+    if (!element) {
+        array += "NULL";
+        return;
+    }
+    array += '"';
+    for (const char character : *element) {
+        if (character == '"' || character == '\\') {
+            array += '\\';
+        }
+        array += character;
+    }
+    array += '"';
+}
+
 } // namespace detail
 
 struct serialize_context {
@@ -75,14 +95,7 @@ struct serialize_context {
     // keep their numbers.
     template <postgres_parameter T>
     [[nodiscard]] auto bind(const T &value) -> std::string {
-        auto encoded = encode_parameter(value);
-        if (encoded) {
-            params.push_back(std::move(*encoded));
-        } else {
-            fail(std::move(encoded.error()));
-            params.emplace_back(std::nullopt);
-        }
-        return "$" + std::to_string(params.size());
+        return add(encode(value));
     }
 
     // As bind, for a value that belongs to a column whose C++ type is Column. A
@@ -90,25 +103,60 @@ struct serialize_context {
     // would be rejected by PostgreSQL or compared as another value.
     template <typename Column, typename T>
     [[nodiscard]] auto bind_as(const T &value) -> std::string {
-        using target = detail::comparison_type_t<Column>;
-        if constexpr (detail::is_optional_v<T>) {
-            return value ? bind_as<Column>(*value) : bind(std::optional<target>{});
-        } else if constexpr (detail::needs_range_check_v<T, target>) {
-            if (!detail::holds_value<target>(value)) {
-                fail(pg::error{"a query value is out of range for the type of its column", pg::errc::invalid_argument});
-                return bind(target{});
-            }
-            return bind(static_cast<target>(value));
-        } else {
-            static_assert(postgres_parameter<T>, "query value type has no PostgreSQL parameter codec");
-            return bind(value);
+        return add(encode_as<Column>(value));
+    }
+
+    // As bind_as for every value of a list, sent as one array parameter. The SQL
+    // is then the same whatever the length of the list.
+    template <typename Column, std::ranges::range Values>
+    [[nodiscard]] auto bind_array_as(const Values &values) -> std::string {
+        std::string array{"{"};
+        for (const auto &value : values) {
+            // Named because std::vector<bool> yields a proxy, not a bool.
+            detail::append_array_element(array, encode_as<Column, std::ranges::range_value_t<Values>>(value));
         }
+        array += '}';
+        return add(std::move(array));
     }
 
     // Only the first failure is kept: later ones are often its consequence.
     void fail(pg::error failure) {
         if (!error) {
             error = std::move(failure);
+        }
+    }
+
+private:
+    [[nodiscard]] auto add(sql_parameter parameter) -> std::string {
+        params.push_back(std::move(parameter));
+        return "$" + std::to_string(params.size());
+    }
+
+    // The text of value, or NULL after recording why it cannot be encoded.
+    template <postgres_parameter T>
+    [[nodiscard]] auto encode(const T &value) -> sql_parameter {
+        auto encoded = encode_parameter(value);
+        if (!encoded) {
+            fail(std::move(encoded.error()));
+            return std::nullopt;
+        }
+        return std::move(*encoded);
+    }
+
+    template <typename Column, typename T>
+    [[nodiscard]] auto encode_as(const T &value) -> sql_parameter {
+        using target = detail::comparison_type_t<Column>;
+        if constexpr (detail::is_optional_v<T>) {
+            return value ? encode_as<Column>(*value) : std::nullopt;
+        } else if constexpr (detail::needs_range_check_v<T, target>) {
+            if (!detail::holds_value<target>(value)) {
+                fail(pg::error{"a query value is out of range for the type of its column", pg::errc::invalid_argument});
+                return std::nullopt;
+            }
+            return encode(static_cast<target>(value));
+        } else {
+            static_assert(postgres_parameter<T>, "query value type has no PostgreSQL parameter codec");
+            return encode(value);
         }
     }
 };
@@ -325,25 +373,9 @@ inline void walk_predicate(const Predicate &pred, const Db &db, serialize_contex
         sql += serialize_column_ref(pred.col, db, ctx);
         sql += is_specialization_of<is_null_expr, Pred> ? " IS NULL" : " IS NOT NULL";
     } else if constexpr (is_in_predicate<Pred>) {
-        // Resolved before the empty check, so an unmapped column is reported
-        // whatever the list holds.
-        const auto column = serialize_column_ref(pred.col, db, ctx);
-        if (std::ranges::empty(pred.values)) {
-            sql += "FALSE";
-            return;
-        }
-        sql += column;
-        sql += " IN (";
-        bool first = true;
-        for (const auto &value : pred.values) {
-            if (!first) {
-                sql += ", ";
-            }
-            // Named because std::vector<bool> yields a proxy, not a bool.
-            sql += ctx.template bind_as<typename decltype(pred.col)::value_type,
-                                        std::ranges::range_value_t<decltype(pred.values)>>(value);
-            first = false;
-        }
+        sql += serialize_column_ref(pred.col, db, ctx);
+        sql += " = ANY(";
+        sql += ctx.template bind_array_as<typename decltype(pred.col)::value_type>(pred.values);
         sql += ")";
     } else if constexpr (is_binary_logical_predicate<Pred>) {
         sql += "(";

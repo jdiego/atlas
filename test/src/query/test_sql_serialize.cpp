@@ -201,8 +201,8 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
         atlas::serialize_context ctx;
         std::vector<int32_t> ids{1, 2, 3};
         auto sql = atlas::serialize_predicate(atlas::in(&User::id, ids), db, ctx);
-        expect(sql == R"(u."id" IN ($1, $2, $3))");
-        expect(ctx.params.size() == 3_u);
+        expect(sql == R"(u."id" = ANY($1))");
+        expect(ctx.params == atlas::sql_parameters{{R"({"1","2","3"})"}});
     };
 
     "serialize_predicate in with single value"_test = [] {
@@ -210,15 +210,17 @@ ut::suite<"query/sql_serialize"> sql_serialize_suite = [] {
         atlas::serialize_context ctx;
         std::vector<int32_t> single{42};
         auto sql = atlas::serialize_predicate(atlas::in(&User::id, single), db, ctx);
-        expect(sql == R"(u."id" IN ($1))");
+        expect(sql == R"(u."id" = ANY($1))");
+        expect(ctx.params == atlas::sql_parameters{{R"({"42"})"}});
     };
 
-    "serialize_predicate in with empty container does not crash"_test = [] {
+    "serialize_predicate in with empty container binds an empty array"_test = [] {
         auto db = make_db();
         atlas::serialize_context ctx;
         std::vector<int32_t> empty;
         auto sql = atlas::serialize_predicate(atlas::in(&User::id, empty), db, ctx);
-        expect(!sql.empty());
+        expect(sql == R"(u."id" = ANY($1))");
+        expect(ctx.params == atlas::sql_parameters{{"{}"}});
     };
 
     // -----------------------------------------------------------------------

@@ -1,12 +1,12 @@
 # SPEC-0007 — Array Parameters for in()
 
-**Status:** Approved
+**Status:** Delivered
 **Date:** 2026-12-20
 **Areas:** queries
 **Components:** include/atlas/query, include/atlas/postgres
 **Related:** SPEC-0005, SPEC-0006
 **Supersedes:** None
-**Tracking:** None
+**Tracking:** jdiego/atlas#62
 
 ---
 

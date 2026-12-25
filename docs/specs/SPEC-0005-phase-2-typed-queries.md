@@ -187,8 +187,8 @@ as needed behind a pooler that does not support prepared statements.
   retried once; inside one the error is returned, because PostgreSQL has already
   aborted the transaction.
 
-`in()` produces one statement per list length. The bound limits the effect, and
-array parameters can remove it in Phase 3.
+`in()` produces one statement whatever the list's length, because SPEC-0007 sends
+the list as one array parameter.
 
 The default size is chosen from the benchmark below, not assumed here. If caching
 does not help, the default is zero.

@@ -316,7 +316,7 @@ Any other comparison does not compile. `like()` requires a text column: `std::st
 
 Without `order_by()`, PostgreSQL decides which row comes first. A row that cannot be decoded fails the whole read with `pg::errc::decoding_failure`; Atlas never returns part of a result.
 
-Values in predicates are sent as PostgreSQL parameters, like CRUD values. A query that uses an unmapped member returns `pg::errc::mapping_failure`, and one that names an entity it neither reads from nor joins does not compile.
+Values in predicates are sent as PostgreSQL parameters, like CRUD values. `in()` becomes `= ANY($1)`, and an empty list matches no row. A query that uses an unmapped member returns `pg::errc::mapping_failure`, and one that names an entity it neither reads from nor joins does not compile.
 
 ### Selecting columns and totals
 
@@ -497,7 +497,7 @@ atlas::pool_config config{
 
 Set it to zero behind a connection pooler that does not support prepared statements.
 
-Statements are matched by their SQL text. Values, including those of `limit()` and `offset()`, are parameters and do not change it, but `in()` produces one statement per list length. A connection that keeps rotating through more statements than it can hold gains nothing: each call then prepares and closes a statement, which adds two round trips. Long lists also take more memory on the server: for queries with hundreds of values, set a smaller cache.
+Statements are matched by their SQL text. Values, including those of `limit()` and `offset()`, are parameters and do not change it. `in()` sends its whole list as one array parameter, so lists of any length share one statement. A connection that keeps rotating through more statements than it can hold gains nothing: each call then prepares and closes a statement, which adds two round trips.
 
 PostgreSQL fixes the types of a statement when it prepares it, so a schema change can make a kept statement out of date:
 

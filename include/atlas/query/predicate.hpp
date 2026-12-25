@@ -398,11 +398,11 @@ template <typename Entity, typename T, typename Container>
 [[nodiscard]] constexpr auto in(T Entity::*col, Container &&vals) -> in_expr<column_ref<Entity, T>, detail::owned_values_t<T, Container>> {
     /*
      * What this function does:
-     *   Builds an in_expr node representing "col IN ($1, $2, …)".
+     *   Builds an in_expr node representing "col = ANY($1)".
      *
      * Key types involved:
-     *   - Container: e.g. std::vector<int32_t>; iterated by serialise_predicate
-     *     to emit one "$N" placeholder per element.
+     *   - Container: e.g. std::vector<int32_t>; sent as one array
+     *     parameter, so the SQL is the same whatever its length.
      *
      * Preconditions:
      *   - Container must be range-iterable, with elements that can be
@@ -411,9 +411,7 @@ template <typename Entity, typename T, typename Container>
      * Postconditions:
      *   - in_expr::values owns a copy of the elements, or the moved vector.
      *
-     * Pitfalls:
-     *   - An empty container must still produce valid SQL: "col IN ()" is a
-     *     PostgreSQL error; the serialiser should handle this edge case.
+     *   - An empty container matches no row.
      *
      */
     return {atlas::col(col), detail::own_values<T>(std::forward<Container>(vals))};
