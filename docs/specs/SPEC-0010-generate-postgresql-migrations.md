@@ -4,7 +4,7 @@
 **Date:** 2026-12-24
 **Areas:** data-mapper, migrations
 **Components:** include/atlas/migrate, src/migrate, include/atlas/schema, cmake, CMakeLists.txt
-**Related:** SPEC-0004, SPEC-0009, SPEC-0011
+**Related:** SPEC-0004, SPEC-0009, SPEC-0011, SPEC-0013
 **Supersedes:** None
 **Tracking:** jdiego/atlas#52
 **Approved-by:** Diego Saraiva
