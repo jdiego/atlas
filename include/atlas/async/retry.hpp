@@ -64,10 +64,16 @@ concept retryable_operation = requires(Op op, pool_connection &conn) {
 // is followed by a best-effort ROLLBACK: a serialization failure or deadlock
 // leaves the server-side transaction aborted, and every later statement on that
 // connection would fail until it is cleared.
+//
+// The awaitable owns `op`, and every attempt calls that same instance. An rvalue
+// is moved in. An lvalue is copied, so it must be copyable, and the caller's
+// object does not see what the attempts change. Pass std::ref(op) to use the
+// caller's object; it must then stay alive until the awaitable finishes, as `db`
+// must in every case.
 template <typename T, typename Operation>
     requires retryable_operation<Operation, T>
 [[nodiscard]] asio::awaitable<std::expected<T, pg::error>>
-with_retry(pool &db, std::size_t max_attempts, Operation &&op,
+with_retry(pool &db, std::size_t max_attempts, Operation op,
            std::chrono::milliseconds base_delay = std::chrono::milliseconds{10},
            std::chrono::milliseconds max_delay = std::chrono::milliseconds{500}) {
     if (max_attempts == 0) {

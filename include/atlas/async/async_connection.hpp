@@ -50,6 +50,7 @@ public:
     // `cleanup_budget` bounds the post-timeout cancel-and-drain sequence; a
     // pool passes its own pool_config value down here, and likewise
     // `statement_cache_size`, the bound of execute_prepared()'s cache.
+    // Copies `connstr` before it returns.
     [[nodiscard]] static pg_awaitable<async_connection>
     connect(executor_type executor, std::string_view connstr,
             std::chrono::milliseconds cleanup_budget = default_cleanup_budget,
@@ -122,6 +123,11 @@ private:
 
     explicit async_connection(PGconn *raw, executor_type executor, std::chrono::milliseconds cleanup_budget,
                               std::size_t statement_cache_size);
+
+    // connect(), with a connection string that the coroutine owns.
+    [[nodiscard]] static pg_awaitable<async_connection> open(executor_type executor, std::string connstr,
+                                                             std::chrono::milliseconds cleanup_budget,
+                                                             std::size_t statement_cache_size);
 
     [[nodiscard]] bool is_reusable() const noexcept;
 

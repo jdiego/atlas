@@ -39,24 +39,17 @@ asio::awaitable<void> rollback_connection(pool_connection conn) {
     return detail::quote_identifier(name);
 }
 
-// Runs a savepoint statement of the form "<verb> <quoted name>".
-[[nodiscard]] auto savepoint_command(pool_connection &conn, std::string_view verb, std::string_view name)
-    -> asio::awaitable<std::expected<void, pg::error>> {
+// Builds a savepoint statement of the form "<verb> <quoted name>".
+[[nodiscard]] auto savepoint_statement(std::string_view verb, std::string_view name) -> pg_expected<std::string> {
     auto quoted = quote_savepoint_name(name);
     if (!quoted) {
-        co_return std::unexpected(quoted.error());
+        return std::unexpected(quoted.error());
     }
 
     std::string sql{verb};
     sql.push_back(' ');
     sql.append(*quoted);
-
-    auto res = co_await conn.execute(sql, std::span<const char *const>{});
-    if (!res) {
-        co_return std::unexpected(res.error());
-    }
-
-    co_return std::expected<void, pg::error>{};
+    return sql;
 }
 
 } // namespace
@@ -186,34 +179,39 @@ pg_awaitable<pg::result> transaction::execute_prepared(std::string_view sql, std
 
 // ── Savepoints ─────────────────────────────────────────────────────────────
 
-asio::awaitable<std::expected<void, pg::error>> transaction::savepoint(std::string_view name) {
-    auto conn = active_connection();
-    if (!conn) {
-        co_return std::unexpected(conn.error());
-    }
+// These are not coroutines: they read `name` before they return, because a
+// coroutine would read it only once it is awaited.
 
-    co_return co_await savepoint_command(**conn, "SAVEPOINT", name);
+asio::awaitable<std::expected<void, pg::error>> transaction::savepoint(std::string_view name) {
+    return run_savepoint(savepoint_statement("SAVEPOINT", name));
 }
 
 asio::awaitable<std::expected<void, pg::error>> transaction::rollback_to(std::string_view name) {
-    auto conn = active_connection();
-    if (!conn) {
-        co_return std::unexpected(conn.error());
-    }
-
     // The savepoint survives the rollback, unlike RELEASE, and the transaction
     // leaves its aborted state so further statements can be issued.
-    co_return co_await savepoint_command(**conn, "ROLLBACK TO SAVEPOINT", name);
+    return run_savepoint(savepoint_statement("ROLLBACK TO SAVEPOINT", name));
 }
 
 asio::awaitable<std::expected<void, pg::error>> transaction::release_savepoint(std::string_view name) {
+    // Work done since the savepoint is kept; only the rollback target is dropped.
+    return run_savepoint(savepoint_statement("RELEASE SAVEPOINT", name));
+}
+
+pg_awaitable<void> transaction::run_savepoint(pg_expected<std::string> statement) {
     auto conn = active_connection();
     if (!conn) {
         co_return std::unexpected(conn.error());
     }
+    if (!statement) {
+        co_return std::unexpected(statement.error());
+    }
 
-    // Work done since the savepoint is kept; only the rollback target is dropped.
-    co_return co_await savepoint_command(**conn, "RELEASE SAVEPOINT", name);
+    auto res = co_await (*conn)->execute(*statement, std::span<const char *const>{});
+    if (!res) {
+        co_return std::unexpected(res.error());
+    }
+
+    co_return pg_expected<void>{};
 }
 
 } // namespace atlas
