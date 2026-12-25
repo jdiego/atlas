@@ -4,7 +4,7 @@
 **Date:** 2026-12-24
 **Areas:** data-mapper, migrations
 **Components:** include/atlas/schema
-**Related:** SPEC-0004, SPEC-0010, SPEC-0011
+**Related:** SPEC-0004, SPEC-0010, SPEC-0011, SPEC-0015
 **Supersedes:** None
 **Tracking:** None
 **Approved-by:** Diego Saraiva
