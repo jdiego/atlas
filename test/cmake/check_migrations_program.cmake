@@ -1,5 +1,6 @@
 # Runs a program built with atlas_add_migrations() as a person does, with no server
-# available. ATLAS_NEXT_PROGRAM, if given, is the program after a change to the mapping.
+# available: make and check do not need one, and apply says that it is missing.
+# ATLAS_NEXT_PROGRAM, if given, is the program after a change to the mapping.
 file(REMOVE_RECURSE "${ATLAS_MIGRATIONS_DIRECTORY}")
 
 function(run program expected_status expected_text)
@@ -31,10 +32,13 @@ endfunction()
 
 run("${ATLAS_PROGRAM}" 2 "usage:")
 run("${ATLAS_PROGRAM}" 1 "create table notes" check)
+run("${ATLAS_PROGRAM}" 1 "does not exist" apply)
 run("${ATLAS_PROGRAM}" 0 "0001_initial" make initial)
 run("${ATLAS_PROGRAM}" 0 "match the mapping" check)
 run("${ATLAS_PROGRAM}" 0 "nothing was written" make again)
 expect_folders(0001_initial head)
+run("${ATLAS_PROGRAM}" 1 "Error while connecting to the database" apply)
+run("${ATLAS_PROGRAM}" 2 "usage:" apply --lock-timeout soon)
 
 if(ATLAS_NEXT_PROGRAM)
     run("${ATLAS_NEXT_PROGRAM}" 1 "add unique constraint notes_text_key" check)

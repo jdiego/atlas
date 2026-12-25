@@ -98,7 +98,7 @@ Column types are described under the names that PostgreSQL reports, such as `dou
 
 ## Migrations
 
-Atlas writes the SQL that takes a database from one version of the mapping to the next. It compares the mapping with a snapshot of the last version, so it never connects to a database.
+Atlas writes the SQL that takes a database from one version of the mapping to the next. It compares the mapping with a snapshot of the last version, so it does not need a database to write or check a migration. Then it runs the migrations that a database does not have yet.
 
 Each project builds its own program for this, from a header that includes the mapped structs and defines the schema:
 
@@ -172,7 +172,7 @@ Lines that start with `-- atlas:` are instructions, and any other spelling of th
 | `-- atlas: no-transaction` | At the top of the file: it runs outside a transaction, and has only one section |
 | `-- atlas: todo` | You have to write this section |
 
-Do not write `BEGIN`, `COMMIT` or `ROLLBACK`: whoever runs the file controls the transaction.
+Do not write `BEGIN`, `COMMIT` or `ROLLBACK`: `apply` controls the transaction.
 
 ### Check the migrations
 
@@ -182,11 +182,33 @@ Do not write `BEGIN`, `COMMIT` or `ROLLBACK`: whoever runs the file controls the
 
 `check` fails if a file is missing or not valid, if a step is not written yet, if the migrations do not follow each other, or if the mapping has a change without a migration. Run it in CI: it needs no database. When two branches each add a migration, `check` also fails after the merge. Delete one of the two folders, after you copy any SQL you wrote in it, put the name of the other in `head`, and run `make` again.
 
-Both commands exit with 0 on success, 1 when there is a problem to fix, and 2 when the command line is wrong.
+Every command exits with 0 on success, 1 when there is a problem to fix, and 2 when the command line is wrong.
 
-### Run a migration
+### Run the migrations
 
-Atlas does not run migrations yet, and does not record which ones ran. Until it does, run each new file once, in order, with `psql`:
+```bash
+./build/app_migrations apply --database "host=localhost dbname=app"
+```
+
+`apply` runs the migrations that the database does not have yet, in order, and stops at the first that fails. It needs only the program and the files, so it can run where you deploy. First it checks the files, as `check` does, but it does not compare them with the mapping.
+
+| Option of `apply` | Use |
+| --- | --- |
+| `--database <conninfo>` | A libpq connection string or URI. Without it, libpq uses its environment variables, such as `PGHOST` and `PGDATABASE`, and its password file, as `psql` does |
+| `--directory <path>` | Where the migrations are. Without it, the `DIRECTORY` given to CMake |
+| `--lock-timeout <seconds>` | How long a statement waits for a lock on a table, because every later query on that table waits behind it. 0 waits forever. Without it, 10 |
+
+Other users of the machine can see the arguments of a program, so do not put a password in `--database`. Use the password file or `PGPASSWORD`.
+
+**What runs.** Each migration runs on a new connection, in one transaction. A migration that fails leaves nothing behind: correct its file and run `apply` again. The settings of the role apply, as with `psql`, so its `search_path` decides where a table without a schema goes. Two `apply` commands can start at once: one waits for the other, and each migration runs once. The wait uses a lock of the session, so connect to PostgreSQL directly and not through a pooler in transaction mode.
+
+**The history.** Atlas records each migration in the table `public.atlas_migrations`, with a checksum of its `up.sql`. Never edit, rename or delete a migration after it ran: `apply` then runs nothing and names the one that differs. Make a new migration instead. A database that has more migrations than the directory, such as after you go back to an older version of the application, is not an error.
+
+**The privileges.** The first `apply` creates that table, so the role needs `CREATE` on the schema `public`, which by default only the owner of the database has. After that it needs `SELECT`, `INSERT` and `UPDATE` on the table, and whatever the migrations themselves need.
+
+**What `up.sql` cannot do.** It is SQL and not a `psql` script, so `\copy` and `COPY … FROM STDIN` do not work. If a statement ends the transaction, such as a `COMMIT` in the middle of a section, the database may be partly changed. Atlas then records the migration as unfinished, and `apply` runs nothing more on that database.
+
+`apply` cannot run a file with `-- atlas: no-transaction` yet: while one is pending, it runs nothing. It also cannot take over a database whose migrations were run in another way, because it only knows what its own table says. For such a database, keep running each new file once, in order, with `psql`:
 
 ```bash
 psql -v ON_ERROR_STOP=1 -1 -f migrations/0002_add_user_phone/up.sql
@@ -647,7 +669,7 @@ The test user needs permission to create and drop temporary databases because re
 
 ## Current boundaries
 
-Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, a command that runs migrations, or composite primary keys.
+Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, or composite primary keys.
 
 Sessions run selects with inner and left joins, projections, grouping, totals, and views, and updates and removals of one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` build the same statements as SQL only: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
 

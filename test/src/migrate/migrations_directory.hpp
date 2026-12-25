@@ -4,6 +4,7 @@
 
 #include "atlas/migrate/command.hpp"
 #include "atlas/migrate/schema.hpp"
+#include "atlas/migrate/snapshot.hpp"
 
 #include <boost/ut.hpp>
 
@@ -13,6 +14,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -53,6 +55,19 @@ public:
         std::ofstream{path(name), std::ios::binary} << text;
     }
 
+    // Writes the next migration, with a snapshot without tables, and returns its folder.
+    auto add(std::string_view name, std::string_view up_sql) -> std::string {
+        using namespace boost::ut;
+        const auto snapshot = atlas::migrate::write_snapshot({.parent = newest_});
+        expect(snapshot.has_value() >> fatal);
+        auto folder = std::format("{:04}_{}", ++added_, name);
+        write(folder + "/up.sql", up_sql);
+        write(folder + "/schema.json", *snapshot);
+        write("head", folder + "\n");
+        newest_ = folder;
+        return folder;
+    }
+
     // An empty text when there is no such file.
     [[nodiscard]] auto read(std::string_view name) const -> std::string {
         std::ifstream file{path(name), std::ios::binary};
@@ -88,6 +103,8 @@ public:
 private:
     static inline int count_ = 0;
     std::filesystem::path root_;
+    int added_ = 0;
+    std::optional<std::string> newest_{};
 };
 
 // Checks the status and that the messages are where they belong.

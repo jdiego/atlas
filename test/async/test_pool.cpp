@@ -92,23 +92,6 @@ struct pq_memory_deleter {
     return first != std::string_view::npos && url.find("sslmode=", first + 1) == std::string_view::npos;
 }
 
-[[nodiscard]] auto with_database(std::string connection_info, std::string_view database) -> std::string {
-    if (connection_info.starts_with("postgresql://") || connection_info.starts_with("postgres://")) {
-        const auto scheme = connection_info.find("://") + 3;
-        const auto query = connection_info.find('?', scheme);
-        const auto slash = connection_info.find('/', scheme);
-        const auto end = query == std::string::npos ? connection_info.size() : query;
-        if (slash == std::string::npos || slash > end) {
-            connection_info.insert(end, "/" + std::string{database});
-        } else {
-            connection_info.replace(slash + 1, end - slash - 1, std::string{database});
-        }
-        return connection_info;
-    }
-    connection_info.append(" dbname=").append(database);
-    return connection_info;
-}
-
 [[nodiscard]] auto recovery_database_name(std::string_view suffix) -> std::string {
     return "atlas_recovery_" + std::to_string(::getpid()) + "_" + std::string{suffix};
 }
@@ -489,7 +472,7 @@ ut::suite<"async/pool/integration"> pool_integration_suite = [] {
         }
 
         asio::io_context ctx;
-        auto cfg = config_for(with_database(*url, database), 3, 5s);
+        auto cfg = config_for(atlas_test::with_database(*url, database), 3, 5s);
         cfg.max_retries = 1;
         cfg.reconnect_initial_delay = 5s;
         cfg.reconnect_max_delay = 5s;
@@ -578,7 +561,7 @@ ut::suite<"async/pool/integration"> pool_integration_suite = [] {
         expect(admin->exec("CREATE DATABASE " + quoted_name).has_value() >> fatal);
 
         asio::io_context ctx;
-        auto cfg = config_for(with_database(*url, database), 1, 5s);
+        auto cfg = config_for(atlas_test::with_database(*url, database), 1, 5s);
         cfg.max_retries = 1;
         cfg.reconnect_initial_delay = 100ms;
         cfg.reconnect_max_delay = 100ms;
@@ -674,7 +657,7 @@ ut::suite<"async/pool/integration"> pool_integration_suite = [] {
         expect(admin->exec("DROP DATABASE IF EXISTS " + quoted_name + " WITH (FORCE)").has_value() >> fatal);
 
         asio::io_context ctx;
-        auto cfg = config_for(with_database(*url, database), 1, 5s);
+        auto cfg = config_for(atlas_test::with_database(*url, database), 1, 5s);
         cfg.max_retries = 1;
         cfg.reconnect_initial_delay = 100ms;
         cfg.reconnect_max_delay = 100ms;

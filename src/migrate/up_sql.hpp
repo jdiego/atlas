@@ -34,6 +34,9 @@ struct section {
 // Finds the markers by reading lines, not SQL. The same for a file with Windows line endings as for one without.
 [[nodiscard]] auto read_sections(std::string_view up_sql) -> std::vector<section>;
 
+// Whether the file asks to run outside a transaction.
+[[nodiscard]] auto runs_without_transaction(std::string_view up_sql) -> bool;
+
 // What `check` finds wrong in the file, with the line of each problem. A step that is
 // not written yet is a problem too.
 [[nodiscard]] auto up_sql_problems(std::string_view up_sql) -> std::vector<std::string>;

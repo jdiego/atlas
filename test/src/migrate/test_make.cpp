@@ -403,7 +403,7 @@ ut::suite<"migrate/make: command line"> migrate_make_command_line_suite = [] {
         for (const words &arguments : std::vector<words>{
                  {},
                  {""},
-                 {"apply"},
+                 {"migrate"},
                  {"--help"},
                  {"check", "more"},
                  {"check", "--empty"},

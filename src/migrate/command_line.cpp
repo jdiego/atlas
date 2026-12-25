@@ -5,13 +5,16 @@
 #include "history.hpp"
 #include "text.hpp"
 
+#include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace atlas::migrate::detail {
@@ -74,26 +77,17 @@ struct text_pair {
     return word;
 }
 
-} // namespace
-
-auto parse_command_line(std::span<const std::string> arguments) -> std::expected<command_line, pg::error> {
-    if (arguments.empty()) {
-        return wrong("a command is missing");
+// An argument can be a connection string in the wrong place, and that can have a
+// password. So this only shows what is clearly a word or the name of an option.
+[[nodiscard]] auto shown(std::string_view argument) -> std::string {
+    if (argument.find_first_not_of("abcdefghijklmnopqrstuvwxyz-") == std::string_view::npos) {
+        return printable(argument);
     }
+    return "(not shown, because it can have a password)";
+}
+
+[[nodiscard]] auto parse_make(std::span<const std::string> rest) -> std::expected<command_line, pg::error> {
     command_line result;
-    const auto &command_name = arguments.front();
-    auto rest = arguments.subspan(1);
-    if (command_name == "check") {
-        if (!rest.empty()) {
-            return wrong("check has no options");
-        }
-        result.selected = command::check;
-        return result;
-    }
-    if (command_name != "make") {
-        return wrong("unknown command " + printable(command_name));
-    }
-
     result.selected = command::make;
     std::optional<std::string> name;
     while (!rest.empty()) {
@@ -139,6 +133,74 @@ auto parse_command_line(std::span<const std::string> arguments) -> std::expected
     }
     result.name = *std::move(name);
     return result;
+}
+
+[[nodiscard]] auto parse_seconds(std::string_view text) -> std::optional<std::uint32_t> {
+    // PostgreSQL holds lock_timeout in milliseconds, in 31 bits.
+    constexpr std::uint32_t most = 2'147'483;
+    std::uint32_t seconds = 0;
+    const auto *const end = text.data() + text.size();
+    const auto [stopped, failure] = std::from_chars(text.data(), end, seconds);
+    return failure == std::errc{} && stopped == end && seconds <= most ? std::optional{seconds} : std::nullopt;
+}
+
+[[nodiscard]] auto parse_apply(std::span<const std::string> rest) -> std::expected<command_line, pg::error> {
+    std::optional<std::string> database;
+    std::optional<std::string> directory;
+    std::optional<std::string> lock_timeout;
+    while (!rest.empty()) {
+        const auto &option = rest.front();
+        auto *const value = option == "--database"       ? &database
+                            : option == "--directory"    ? &directory
+                            : option == "--lock-timeout" ? &lock_timeout
+                                                         : nullptr;
+        if (value == nullptr) {
+            return wrong("apply does not know the argument " + shown(option));
+        }
+        if (value->has_value()) {
+            return wrong(option + " is given twice");
+        }
+        if (rest.size() == 1) {
+            return wrong(option + " needs a value");
+        }
+        *value = rest[1];
+        rest = rest.subspan(2);
+    }
+
+    command_line result{.selected = command::apply};
+    if (lock_timeout) {
+        const auto seconds = parse_seconds(*lock_timeout);
+        if (!seconds) {
+            return wrong("--lock-timeout needs a whole number of seconds, from 0 to 2147483");
+        }
+        result.apply.lock_timeout_seconds = *seconds;
+    }
+    result.apply.database = std::move(database).value_or("");
+    result.apply.directory = std::move(directory);
+    return result;
+}
+
+} // namespace
+
+auto parse_command_line(std::span<const std::string> arguments) -> std::expected<command_line, pg::error> {
+    if (arguments.empty()) {
+        return wrong("a command is missing");
+    }
+    const auto &command_name = arguments.front();
+    const auto rest = arguments.subspan(1);
+    if (command_name == "make") {
+        return parse_make(rest);
+    }
+    if (command_name == "apply") {
+        return parse_apply(rest);
+    }
+    if (command_name != "check") {
+        return wrong("unknown command " + shown(command_name));
+    }
+    if (!rest.empty()) {
+        return wrong("check has no options");
+    }
+    return command_line{.selected = command::check};
 }
 
 auto rename_option(const table_rename &rename) -> std::optional<std::string> {

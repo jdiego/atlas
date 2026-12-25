@@ -12,11 +12,19 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace atlas::migrate::detail {
 
-// Where the next migration starts from.
+struct stored_migration {
+    std::uint64_t number{};
+    std::string folder{};
+    std::string up_sql{};
+};
+
 struct history {
+    std::vector<stored_migration> migrations{}; // in order, numbered from 1
+    // Where the next migration starts from.
     std::optional<std::string> newest{}; // its folder; empty when there are no migrations
     std::uint64_t newest_number{};
     schema contents{}; // after the newest migration

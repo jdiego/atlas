@@ -1,5 +1,6 @@
 # Builds a program with the commands `make <name>` and `check`, which write and check the
-# migrations of a mapping (SPEC-0010, rule 1):
+# migrations of a mapping (SPEC-0010, rule 1), and `apply`, which runs them on a database
+# (SPEC-0011):
 #
 #   atlas_add_migrations(app_migrations
 #       SCHEMA_HEADER app/schema.hpp        # includes only the mapped structs
@@ -9,7 +10,8 @@
 # SCHEMA_HEADER is found from the current source directory. If the header needs other
 # directories or libraries, add them to the target, as for any executable. A relative
 # DIRECTORY is also taken from the current source directory. The program has its full path,
-# so it can run from anywhere.
+# so it can run from anywhere. On a machine without that path, `apply --directory` says
+# where the migrations are.
 #
 # This file is also part of the installed package, so it uses nothing else from the
 # source tree.

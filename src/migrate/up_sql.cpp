@@ -104,6 +104,7 @@ public:
 
     std::vector<section> sections{{.line = 1}};
     std::vector<problem> problems{};
+    std::optional<std::size_t> no_transaction_line{};
 
 private:
     void read_line(std::size_t number, std::string_view line) {
@@ -132,8 +133,8 @@ private:
             problems.push_back(
                 {.line = line, .text = std::format("\"{}\" must come before the first statement", instruction)});
         }
-        if (instruction == no_transaction_instruction && !no_transaction_line_) {
-            no_transaction_line_ = line;
+        if (instruction == no_transaction_instruction && !no_transaction_line) {
+            no_transaction_line = line;
         }
     }
 
@@ -151,15 +152,13 @@ private:
             }
             problems.push_back({.line = sections[index].line, .text = std::format("section {} {}", index + 1, text)});
         }
-        if (no_transaction_line_ && sections.size() > 1) {
-            problems.push_back({.line = *no_transaction_line_,
+        if (no_transaction_line && sections.size() > 1) {
+            problems.push_back({.line = *no_transaction_line,
                                 .text = std::format("a file with \"{}\" must have one section, not {}",
                                                     no_transaction_instruction, sections.size())});
         }
         std::ranges::stable_sort(problems, {}, &problem::line);
     }
-
-    std::optional<std::size_t> no_transaction_line_{};
 };
 
 } // namespace
@@ -204,6 +203,10 @@ void mark_destructive(std::string &up_sql) {
 
 auto read_sections(std::string_view up_sql) -> std::vector<section> {
     return std::move(reader{up_sql}.sections);
+}
+
+auto runs_without_transaction(std::string_view up_sql) -> bool {
+    return reader{up_sql}.no_transaction_line.has_value();
 }
 
 auto up_sql_problems(std::string_view up_sql) -> std::vector<std::string> {

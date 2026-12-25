@@ -15,6 +15,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace atlas_test {
@@ -29,6 +30,24 @@ namespace asio = boost::asio;
         return std::nullopt;
     }
     return std::string{val};
+}
+
+// The same connection to another database of the server.
+[[nodiscard]] inline auto with_database(std::string connection_info, std::string_view database) -> std::string {
+    if (connection_info.starts_with("postgresql://") || connection_info.starts_with("postgres://")) {
+        const auto scheme = connection_info.find("://") + 3;
+        const auto query = connection_info.find('?', scheme);
+        const auto slash = connection_info.find('/', scheme);
+        const auto end = query == std::string::npos ? connection_info.size() : query;
+        if (slash == std::string::npos || slash > end) {
+            connection_info.insert(end, "/" + std::string{database});
+        } else {
+            connection_info.replace(slash + 1, end - slash - 1, std::string{database});
+        }
+        return connection_info;
+    }
+    connection_info.append(" dbname=").append(database);
+    return connection_info;
 }
 
 // Points at a port nothing listens on, so the failure paths can be exercised

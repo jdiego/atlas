@@ -14,4 +14,4 @@
 | [SPEC-0008](SPEC-0008-cpp26-baseline.md) | C++26 Baseline | Delivered | build, ci | CMakeLists.txt, cmake, test, standalone, benchmark, Makefile, .github/workflows, README.md, CLAUDE.md | [#31](https://github.com/jdiego/atlas/issues/31) |
 | [SPEC-0009](SPEC-0009-migration-files-for-three-databases.md) | Migration Files That Work for PostgreSQL, MySQL and SQLite | Approved | data-mapper, migrations | include/atlas/schema | None |
 | [SPEC-0010](SPEC-0010-generate-postgresql-migrations.md) | Generate PostgreSQL Migrations from the Mapping | Delivered | data-mapper, migrations | include/atlas/migrate, src/migrate, include/atlas/schema, cmake, CMakeLists.txt | [#52](https://github.com/jdiego/atlas/issues/52) |
-| [SPEC-0011](SPEC-0011-run-postgresql-migrations.md) | Run PostgreSQL Migrations | Approved | data-mapper, migrations | include/atlas/migrate, src/migrate, include/atlas/pg, src/pg | None |
+| [SPEC-0011](SPEC-0011-run-postgresql-migrations.md) | Run PostgreSQL Migrations | In delivery | data-mapper, migrations | include/atlas/migrate, src/migrate, include/atlas/pg, src/pg | [#65](https://github.com/jdiego/atlas/issues/65) |
