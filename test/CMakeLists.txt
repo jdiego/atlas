@@ -67,6 +67,22 @@ target_compile_definitions(
     ${TEST_SUITE} PRIVATE ATLAS_TEST_PSQL="$<$<BOOL:${ATLAS_TEST_PSQL_EXECUTABLE}>:${ATLAS_TEST_PSQL_EXECUTABLE}>"
 )
 
+# Programs built with atlas_add_migrations(), as a project that uses Atlas builds one. The second has a change in the
+# mapping, and both use the same directory.
+set(migrations_directory "${CMAKE_CURRENT_BINARY_DIR}/migrations program")
+atlas_add_migrations(
+    atlas_test_migrations
+    SCHEMA_HEADER cmake/migrations-program/schema.hpp
+    SCHEMA migrations_program::schema
+    DIRECTORY "${migrations_directory}"
+)
+atlas_add_migrations(
+    atlas_test_next_migrations
+    SCHEMA_HEADER cmake/migrations-program/schema.hpp
+    SCHEMA migrations_program::next_schema
+    DIRECTORY "${migrations_directory}"
+)
+
 # ######################################################################################################################
 # Enable compiler warnings
 # ######################################################################################################################
@@ -75,6 +91,7 @@ if(NOT TEST_USE_INSTALLED_VERSION)
         target_compile_options(${MODULE_NAME} PRIVATE -Wall -Wpedantic -Wextra -Werror)
         target_compile_options(${MODULE_NAME}_migrate PRIVATE -Wall -Wpedantic -Wextra -Werror)
         target_compile_options(${TEST_SUITE} PRIVATE -Wall -Wpedantic -Wextra -Werror)
+        target_compile_options(atlas_test_migrations PRIVATE -Wall -Wpedantic -Wextra -Werror)
     elseif(MSVC)
         target_compile_options(${MODULE_NAME} PRIVATE /W4 /WX)
         target_compile_options(${MODULE_NAME}_migrate PRIVATE /W4 /WX)
@@ -100,6 +117,23 @@ add_test(
         ${CMAKE_COMMAND}
         -DATLAS_PACKAGE_CONFIG=${atlas_package_config}
         -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_libpq_floor.cmake
+)
+
+add_test(
+    NAME atlas_migrations_program
+    COMMAND
+        ${CMAKE_COMMAND}
+        -DATLAS_PROGRAM=$<TARGET_FILE:atlas_test_migrations>
+        -DATLAS_NEXT_PROGRAM=$<TARGET_FILE:atlas_test_next_migrations>
+        "-DATLAS_MIGRATIONS_DIRECTORY=${migrations_directory}"
+        -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_migrations_program.cmake
+)
+add_test(
+    NAME atlas_add_migrations_rejects_wrong_arguments
+    COMMAND
+        ${CMAKE_COMMAND}
+        -DATLAS_FUNCTION_FILE=${CMAKE_CURRENT_LIST_DIR}/../cmake/AtlasAddMigrations.cmake
+        -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_migrations_arguments.cmake
 )
 
 if(NOT TEST_USE_INSTALLED_VERSION)

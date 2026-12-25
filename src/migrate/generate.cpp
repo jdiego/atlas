@@ -7,7 +7,9 @@
 #include "find.hpp"
 #include "instructions.hpp"
 #include "names.hpp"
+#include "plan.hpp"
 #include "renames.hpp"
+#include "up_sql.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -106,19 +108,6 @@ using atlas::detail::quote_identifier;
                        shown(key.referenced_table, key.referenced_columns));
 }
 
-// A type or a default can have several lines, which would end the comment.
-[[nodiscard]] auto on_one_line(std::string_view text) -> std::string {
-    std::string line;
-    for (std::size_t index = 0; index < text.size(); ++index) {
-        if (text[index] == '\r' && text.substr(index + 1).starts_with('\n')) {
-            continue;
-        }
-        const bool is_break = text[index] == '\n' || text[index] == '\r';
-        line.push_back(is_break ? ' ' : text[index]);
-    }
-    return line;
-}
-
 [[nodiscard]] auto rewrite_warning(const table_name &table) -> std::string {
     return std::format("rewrites the table {}, which nothing else can use meanwhile", detail::spelled_name(table));
 }
@@ -208,7 +197,8 @@ public:
     generator(const schema &before, migration &result) : before_(before), after_(result.contents), result_(result) {
     }
 
-    [[nodiscard]] auto run(const renames &declared) -> std::expected<void, pg::error> {
+    // Returns why the file cannot be used, if a statement would be read as an instruction.
+    [[nodiscard]] auto run(const renames &declared) -> std::optional<pg::error> {
         rename(declared);
         drop_foreign_keys();
         drop_unique_constraints();
@@ -221,55 +211,31 @@ public:
         drop_columns();
         drop_tables();
         if (!result_.drops.empty()) {
-            result_.up_sql.insert(0, std::string{detail::destructive_instruction} + "\n");
+            detail::mark_destructive(result_.up_sql);
         }
-        if (problem_) {
-            return std::unexpected(*std::move(problem_));
-        }
-        return {};
+        return std::move(problem_);
     }
 
 private:
     // -- Writing ---------------------------------------------------------------
 
-    // Every section has one statement. `comments` are lines without their dashes.
-    void write_section(std::string_view instruction, const std::vector<std::string> &comments,
-                       std::string_view statement) {
-        auto &sql = result_.up_sql;
-        const auto write_line = [&](std::string_view line) {
-            sql += line;
-            sql += '\n';
-        };
-        if (!sql.empty()) {
-            write_line(detail::next_instruction);
-        }
-        if (!instruction.empty()) {
-            write_line(instruction);
-        }
-        for (const auto &comment : comments) {
-            write_line("-- " + on_one_line(comment));
-        }
-        write_line(statement);
-    }
-
     void write(std::string_view statement, std::string warning = {}) {
         if (warning.empty()) {
-            write_section({}, {}, statement);
+            detail::append_section(result_.up_sql, {}, {}, statement);
         } else {
-            write_section({}, {"warning: " + warning}, statement);
-            result_.warnings.push_back(on_one_line(warning));
+            detail::append_section(result_.up_sql, {}, {"warning: " + warning}, statement);
+            result_.warnings.push_back(detail::on_one_line(warning));
         }
     }
 
-    // The statement always fails, so a tool that does not know Atlas stops there.
     void write_step_by_hand(const std::vector<std::string> &comments) {
-        write_section(detail::todo_instruction, comments, "SELECT 'this step is not written yet'::integer;");
+        detail::append_step_by_hand(result_.up_sql, comments);
         ++result_.steps_by_hand;
     }
 
     void record(std::string_view change) {
         if (!change.empty()) {
-            result_.changes.push_back(on_one_line(change));
+            result_.changes.push_back(detail::on_one_line(change));
         }
     }
 
@@ -610,26 +576,39 @@ private:
 
 } // namespace
 
-auto generate_migration(const schema &from, const schema &to, const renames &declared)
-    -> std::expected<migration, pg::error> {
-    if (auto checked = check(from, detail::constraint_names::required, "old"); !checked) {
+namespace detail {
+
+auto plan_migration(const schema &from, const schema &to, const renames &declared)
+    -> std::expected<planned_migration, pg::error> {
+    if (auto checked = check(from, constraint_names::required, "old"); !checked) {
         return std::unexpected(std::move(checked.error()));
     }
-    if (auto checked = check(to, detail::constraint_names::ignored, "new"); !checked) {
+    if (auto checked = check(to, constraint_names::ignored, "new"); !checked) {
         return std::unexpected(std::move(checked.error()));
     }
-    auto renamed = detail::apply_renames(from, to, declared);
+    auto renamed = apply_renames(from, to, declared);
     if (!renamed) {
         return std::unexpected(std::move(renamed.error()));
     }
 
-    const auto before = sorted(*std::move(renamed));
-    migration result{.contents = sorted(to)};
-    detail::name_constraints(result.contents, from, before);
-    if (auto generated = generator{before, result}.run(declared); !generated) {
-        return std::unexpected(std::move(generated.error()));
+    planned_migration plan{.before = sorted(*std::move(renamed)), .result = {.contents = sorted(to)}};
+    name_constraints(plan.result.contents, from, plan.before);
+    plan.refusal = generator{plan.before, plan.result}.run(declared);
+    return plan;
+}
+
+} // namespace detail
+
+auto generate_migration(const schema &from, const schema &to, const renames &declared)
+    -> std::expected<migration, pg::error> {
+    auto plan = detail::plan_migration(from, to, declared);
+    if (!plan) {
+        return std::unexpected(std::move(plan.error()));
     }
-    return result;
+    if (plan->refusal) {
+        return std::unexpected(*std::move(plan->refusal));
+    }
+    return std::move(plan->result);
 }
 
 } // namespace atlas::migrate

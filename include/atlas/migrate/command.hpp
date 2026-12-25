@@ -1,0 +1,34 @@
+#pragma once
+
+// The commands of a migration program (SPEC-0010, rules 1 to 4):
+//
+//   make <name>  — writes the next migration: what changed in the mapping since the
+//                  newest snapshot
+//   check        — fails if the files are not valid, if a step is not written yet, or
+//                  if the mapping has a change without a migration
+//
+// atlas_add_migrations() in CMake builds a program that only calls run_command(). An
+// application can also call it. Neither command connects to a database.
+
+#include "atlas/migrate/schema.hpp"
+#include "atlas/pg/error.hpp"
+
+#include <expected>
+#include <filesystem>
+#include <iosfwd>
+#include <span>
+#include <string>
+
+namespace atlas::migrate {
+
+// `arguments` is the command line without the name of the program, `mapping` is what
+// describe() returned, and `directory` has the migrations. It does not have to exist.
+//
+// Returns the exit status: 0 on success, 1 when there is a problem to fix, and 2 when
+// the command line is wrong. Problems are written to `errors`, everything else to
+// `output`.
+[[nodiscard]] auto run_command(std::span<const std::string> arguments, const std::expected<schema, pg::error> &mapping,
+                               const std::filesystem::path &directory, std::ostream &output, std::ostream &errors)
+    -> int;
+
+} // namespace atlas::migrate
