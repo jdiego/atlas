@@ -4,7 +4,7 @@
 **Date:** 2026-12-20
 **Areas:** build, ci
 **Components:** CMakeLists.txt, cmake, test, standalone, benchmark, Makefile, .github/workflows, README.md, CLAUDE.md
-**Related:** SPEC-0002, SPEC-0006
+**Related:** SPEC-0002, SPEC-0006, SPEC-0014
 **Supersedes:** None
 **Tracking:** jdiego/atlas#31
 
