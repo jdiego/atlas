@@ -127,7 +127,7 @@ ut::suite<"query/comparison"> query_comparison_suite = [] {
         binds(atlas::eq(&Account::name, "Diego"), {{"Diego"}});
         binds(atlas::eq(&Account::nickname, "Di"), {{"Di"}});
         binds(atlas::ne(&Account::name, std::string_view{"Ana"}), {{"Ana"}});
-        binds(atlas::in(&Account::nickname, std::vector<const char *>{"a", "b"}), {{"a"}, {"b"}});
+        binds(atlas::in(&Account::nickname, std::vector<const char *>{"a", "b"}), {{R"({"a","b"})"}});
     };
 
     "an integer compares with any numeric column it fits"_test = [&] {
@@ -136,7 +136,7 @@ ut::suite<"query/comparison"> query_comparison_suite = [] {
         binds(atlas::lt(&Account::level, 32767), {{"32767"}});
         binds(atlas::gt(&Account::balance, 3), {{"3"}});
         binds(atlas::gt(&Account::ratio, 3), {{"3"}});
-        binds(atlas::in(&Account::level, std::vector{1, 2}), {{"1"}, {"2"}});
+        binds(atlas::in(&Account::level, std::vector{1, 2}), {{R"({"1","2"})"}});
     };
 
     "an integer that does not fit its column is reported"_test = [&] {

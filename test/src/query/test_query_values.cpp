@@ -82,7 +82,7 @@ ut::suite<"query/values"> query_values_suite = [] {
                                  .where(atlas::in(&Order::status, std::vector{Status::open, Status::paid}))
                                  .to_command(schema);
         expect(command.has_value() >> fatal);
-        expect(command->parameters == sql_parameters{{"1"}, {"2"}});
+        expect(command->parameters == sql_parameters{{R"({"1","2"})"}});
     };
 
     // A query may be stored and rendered later, so it must not refer to the
@@ -94,7 +94,7 @@ ut::suite<"query/values"> query_values_suite = [] {
 
         const auto parameters = query.params(schema);
         expect(parameters.has_value() >> fatal);
-        expect(*parameters == sql_parameters{{"1"}, {"2"}});
+        expect(*parameters == sql_parameters{{R"({"1","2"})"}});
     };
 
     "a stored query keeps the text it was given"_test = [] {
@@ -112,13 +112,13 @@ ut::suite<"query/values"> query_values_suite = [] {
             atlas::select_all<Order>().where(atlas::in(&Order::id, std::initializer_list<std::int64_t>{3, 4}));
         const auto parameters = numbers.params(schema);
         expect(parameters.has_value() >> fatal);
-        expect(*parameters == sql_parameters{{"3"}, {"4"}});
+        expect(*parameters == sql_parameters{{R"({"3","4"})"}});
 
         atlas::serialize_context ctx;
         const auto flags = atlas::serialize_predicate(
             atlas::in(&Flag::on, std::array{true, false}), atlas::make_schema<Flag>(), ctx);
-        expect(flags == R"(f."on" IN ($1, $2))");
-        expect(ctx.params == sql_parameters{{"t"}, {"f"}});
+        expect(flags == R"(f."on" = ANY($1))");
+        expect(ctx.params == sql_parameters{{R"({"t","f"})"}});
     };
 
     "an unmapped member is a mapping failure"_test = [] {

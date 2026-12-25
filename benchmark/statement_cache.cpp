@@ -45,7 +45,7 @@ constexpr std::int32_t category_count = 1'000;
 constexpr int batches = 100;
 constexpr int batch_size = 100;
 
-// A cache this small keeps the IN lists of the worst case short.
+// The worst case rotates through one statement more than this.
 constexpr std::size_t small_cache = 16;
 
 // One session on one connection, with its own cache size.
@@ -65,7 +65,7 @@ struct client {
     return samples[static_cast<std::size_t>(fraction * static_cast<double>(samples.size() - 1))];
 }
 
-// Calls operation(session, n) for n = 0, 1, 2… on both clients and prints the
+// Calls operation(client, n) for n = 0, 1, 2… on both clients and prints the
 // latency of each side. Returns false if any call fails.
 template <typename Operation>
 [[nodiscard]] auto compare(std::string_view title, client &without, client &with, Operation operation)
@@ -79,7 +79,7 @@ template <typename Operation>
         for (std::size_t side = 0; side < sides.size(); ++side) {
             for (int call = 0; call < batch_size; ++call) {
                 const auto started = clock::now();
-                if (!(co_await operation(sides[side]->session, batch * batch_size + call))) {
+                if (!(co_await operation(*sides[side], batch * batch_size + call))) {
                     co_return false;
                 }
                 const std::chrono::duration<double, std::micro> elapsed = clock::now() - started;
@@ -144,23 +144,26 @@ template <typename Operation>
 
     std::printf("%-28s %9s %9s %9s %9s %9s\n", "microseconds per call", "p50 off", "p50 on", "p95 off", "p95 on",
                 "p50");
-    const auto find = [](atlas::session &session, int n) -> asio::awaitable<bool> {
-        auto item = co_await session.find<Item>(std::int64_t{n % row_count + 1});
+    const auto find = [](client &side, int n) -> asio::awaitable<bool> {
+        auto item = co_await side.session.find<Item>(std::int64_t{n % row_count + 1});
         co_return item.has_value() && item->has_value();
     };
-    const auto select = [](atlas::session &session, int n) -> asio::awaitable<bool> {
-        auto items = co_await session.select<Item>()
+    const auto select = [](client &side, int n) -> asio::awaitable<bool> {
+        auto items = co_await side.session.select<Item>()
                          .where(atlas::col(&Item::category) == n % category_count && atlas::col(&Item::score) >= 0.25)
                          .order_by(atlas::col(&Item::score).desc())
                          .limit(10)
                          .all();
         co_return items.has_value();
     };
-    // One list length more than the cache holds, in turn: it never hits.
-    const auto never_hits = [](atlas::session &session, int n) -> asio::awaitable<bool> {
-        std::vector<std::int64_t> ids(static_cast<std::size_t>(n) % (small_cache + 1) + 1);
-        std::ranges::generate(ids, [id = std::int64_t{n % 1'000}]() mutable { return ++id; });
-        auto items = co_await session.select<Item>().where(atlas::col(&Item::id).in(ids)).all();
+    // One statement more than the cache holds, in turn: it never hits. Only the
+    // column names differ, so every statement costs the same.
+    const auto never_hits = [](client &side, int n) -> asio::awaitable<bool> {
+        const auto variant = std::to_string(static_cast<std::size_t>(n) % (small_cache + 1));
+        const auto sql = "SELECT id AS id_" + variant + ", name FROM atlas_phase2_bench WHERE id = $1";
+        const auto id = std::to_string(n % row_count + 1);
+        const std::array<const char *, 1> parameters{id.c_str()};
+        auto items = co_await side.database.execute_prepared(sql, parameters);
         co_return items.has_value();
     };
 
