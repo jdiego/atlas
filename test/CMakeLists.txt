@@ -186,12 +186,18 @@ if(NOT TEST_USE_INSTALLED_VERSION)
             -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_consumer_build_jobs.cmake
     )
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        # Each of these tests compiles many small cases, one at a time unless the caller asks for more.
+        set(ATLAS_CASE_JOBS 1 CACHE STRING "Parallel compilations in each test of code that must not compile")
+        set(atlas_case_jobs_arguments
+            "-DATLAS_CASE_JOBS=${ATLAS_CASE_JOBS}" "-DATLAS_CASES_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/compile-cases"
+        )
         add_test(
             NAME atlas_rejects_invalid_mappings
             COMMAND
                 ${CMAKE_COMMAND}
                 -DATLAS_CXX_COMPILER=${CMAKE_CXX_COMPILER}
                 -DATLAS_INCLUDE_DIR=${CMAKE_CURRENT_LIST_DIR}/../include
+                ${atlas_case_jobs_arguments}
                 -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_invalid_mappings.cmake
         )
         add_test(
@@ -201,6 +207,7 @@ if(NOT TEST_USE_INSTALLED_VERSION)
                 -DATLAS_CXX_COMPILER=${CMAKE_CXX_COMPILER}
                 -DATLAS_INCLUDE_DIR=${CMAKE_CURRENT_LIST_DIR}/../include
                 "-DATLAS_DEPENDENCY_DIRS=$<JOIN:$<TARGET_PROPERTY:${TEST_SUITE},INCLUDE_DIRECTORIES>,|>"
+                ${atlas_case_jobs_arguments}
                 -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_invalid_queries.cmake
         )
         add_test(
@@ -210,6 +217,7 @@ if(NOT TEST_USE_INSTALLED_VERSION)
                 -DATLAS_CXX_COMPILER=${CMAKE_CXX_COMPILER}
                 -DATLAS_INCLUDE_DIR=${CMAKE_CURRENT_LIST_DIR}/../include
                 "-DATLAS_DEPENDENCY_DIRS=$<JOIN:$<TARGET_PROPERTY:${TEST_SUITE},INCLUDE_DIRECTORIES>,|>"
+                ${atlas_case_jobs_arguments}
                 -P ${CMAKE_CURRENT_LIST_DIR}/cmake/check_cpp26_baseline.cmake
         )
     endif()
