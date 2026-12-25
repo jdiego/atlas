@@ -121,3 +121,36 @@ jobs:
           files: coverage.xml
           disable_search: true
           fail_ci_if_error: false
+
+  # Reports memory errors and undefined behaviour that a normal build can hide.
+  sanitizers:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    services: *postgres-service
+
+    steps:
+      - *checkout
+      - *cpm-cache
+      - *install-dependencies
+
+      - name: Configure
+        run: |
+          cmake --preset asan \
+            -DCMAKE_C_COMPILER=gcc-16 \
+            -DCMAKE_CXX_COMPILER=g++-16
+
+      - name: Build
+        run: cmake --build --preset asan --target atlas_test_suite -j$(nproc)
+
+      # `shell: bash` sets pipefail, so `tee` does not hide a failed run.
+      - name: Test
+        shell: bash
+        env:
+          ATLAS_TEST_CONNINFO: "host=127.0.0.1 port=5432 user=atlas password=atlas dbname=atlas_test"
+          UBSAN_OPTIONS: print_stacktrace=1
+        run: |
+          ./build/asan/bin/atlas_test_suite | tee suite.log
+          if grep -q 'tests skipped' suite.log; then
+            echo "::error::Tests were skipped; this job must run all of them"
+            exit 1
+          fi
