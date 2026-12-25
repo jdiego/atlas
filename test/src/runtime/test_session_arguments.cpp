@@ -10,7 +10,6 @@
 #include <boost/asio/io_context.hpp>
 
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -234,24 +233,19 @@ ut::suite<"runtime/session/arguments"> session_arguments_suite = [] {
         atlas::session session{database};
 
         const auto completed = atlas_test::run_on(context, [&]() -> asio::awaitable<bool> {
-            // The code each operation that takes a key fails with, or nullopt if
-            // they differ or one succeeds.
-            auto failure_of_each = [](auto &handle) -> asio::awaitable<std::optional<atlas::pg::errc>> {
+            auto each_fails_with = [](auto &handle, atlas::pg::errc code) -> asio::awaitable<bool> {
                 auto found = co_await handle.template find<Counter>(key_out_of_range);
                 auto loaded = co_await handle.template get<Counter>(key_out_of_range);
                 auto removed = co_await handle.template remove<Counter>(key_out_of_range);
-                if (found || loaded || removed || found.error().code != loaded.error().code ||
-                    found.error().code != removed.error().code) {
-                    co_return std::nullopt;
-                }
-                co_return found.error().code;
+                co_return !found && found.error().code == code && !loaded && loaded.error().code == code && !removed &&
+                    removed.error().code == code;
             };
 
-            expect((co_await failure_of_each(session)) == std::optional{atlas::pg::errc::invalid_argument});
+            expect(co_await each_fails_with(session, atlas::pg::errc::invalid_argument));
             auto transaction = co_await session.transaction();
             expect(transaction.has_value() >> fatal);
-            expect((co_await failure_of_each(session)) == std::optional{atlas::pg::errc::invalid_state});
-            expect((co_await failure_of_each(*transaction)) == std::optional{atlas::pg::errc::invalid_argument});
+            expect(co_await each_fails_with(session, atlas::pg::errc::invalid_state));
+            expect(co_await each_fails_with(*transaction, atlas::pg::errc::invalid_argument));
             expect((co_await transaction->rollback()).has_value());
             co_return true;
         }());
