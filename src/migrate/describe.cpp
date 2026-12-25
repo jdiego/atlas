@@ -1,9 +1,10 @@
 #include "atlas/migrate/describe.hpp"
 
 #include "atlas/schema/identifier.hpp"
+#include "checks.hpp"
+#include "text.hpp"
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -15,160 +16,6 @@
 namespace atlas::migrate::detail {
 
 namespace {
-
-// ---------------------------------------------------------------------------
-// Text
-// ---------------------------------------------------------------------------
-
-// Removes the first character from text and returns its code point, or nullopt
-// when text does not start with valid UTF-8.
-[[nodiscard]] auto take_code_point(std::string_view &text) -> std::optional<char32_t> {
-    const auto byte_at = [&](std::size_t index) { return static_cast<std::uint8_t>(text[index]); };
-
-    const auto first = byte_at(0);
-    std::size_t length = 1;
-    char32_t code_point = first;
-    char32_t smallest = 0; // with this length; anything below it is overlong
-    if (first >= 0xF0 && first <= 0xF7) {
-        length = 4;
-        code_point = first & 0x07U;
-        smallest = 0x10000;
-    } else if (first >= 0xE0 && first < 0xF0) {
-        length = 3;
-        code_point = first & 0x0FU;
-        smallest = 0x800;
-    } else if (first >= 0xC0 && first < 0xE0) {
-        length = 2;
-        code_point = first & 0x1FU;
-        smallest = 0x80;
-    } else if (first >= 0x80) {
-        return std::nullopt;
-    }
-    if (text.size() < length) {
-        return std::nullopt;
-    }
-    for (std::size_t index = 1; index < length; ++index) {
-        if ((byte_at(index) & 0xC0U) != 0x80U) {
-            return std::nullopt;
-        }
-        code_point = (code_point << 6U) | (byte_at(index) & 0x3FU);
-    }
-    const bool is_surrogate = code_point >= 0xD800 && code_point <= 0xDFFF;
-    if (code_point < smallest || is_surrogate || code_point > 0x10FFFF) {
-        return std::nullopt;
-    }
-    text.remove_prefix(length);
-    return code_point;
-}
-
-[[nodiscard]] auto is_control(char32_t code_point) -> bool {
-    return code_point < 0x20 || (code_point >= 0x7F && code_point < 0xA0);
-}
-
-[[nodiscard]] auto is_utf8(std::string_view text) -> bool {
-    while (!text.empty()) {
-        if (!take_code_point(text)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-[[nodiscard]] auto has_control_character(std::string_view text) -> bool {
-    while (!text.empty()) {
-        const auto code_point = take_code_point(text);
-        if (code_point && is_control(*code_point)) {
-            return true;
-        }
-        if (!code_point) {
-            text.remove_prefix(1);
-        }
-    }
-    return false;
-}
-
-// Puts a name from the mapping between quotes, in a form that is safe to print.
-[[nodiscard]] auto printable(std::string_view name) -> std::string {
-    std::string text{'"'};
-    while (!name.empty()) {
-        auto rest = name;
-        const auto code_point = take_code_point(rest);
-        const auto length = code_point ? name.size() - rest.size() : 1;
-        for (const char byte : name.substr(0, length)) {
-            if (code_point && !is_control(*code_point)) {
-                text.push_back(byte);
-            } else {
-                text += std::format("\\x{:02X}", static_cast<std::uint8_t>(byte));
-            }
-        }
-        name.remove_prefix(length);
-    }
-    text.push_back('"');
-    return text;
-}
-
-// ---------------------------------------------------------------------------
-// Names
-// ---------------------------------------------------------------------------
-
-// PostgreSQL cuts longer names (NAMEDATALEN - 1).
-constexpr std::size_t max_name_bytes = 63;
-
-// What is wrong with a schema, table or column name, if anything.
-[[nodiscard]] auto name_problem(std::string_view name) -> std::optional<std::string> {
-    if (name.empty()) {
-        return "is empty";
-    }
-    if (!is_utf8(name)) {
-        return "is not valid UTF-8";
-    }
-    if (has_control_character(name)) {
-        return "contains a control character";
-    }
-    if (name.size() > max_name_bytes) {
-        return std::format("is longer than {} bytes", max_name_bytes);
-    }
-    return std::nullopt;
-}
-
-// The name as the mapping spells it: app.users.
-[[nodiscard]] auto spelled_name(const table_name &name) -> std::string {
-    return name.schema ? *name.schema + "." + name.name : name.name;
-}
-
-[[nodiscard]] auto column_problem(const column &column) -> std::optional<std::string> {
-    if (const auto problem = name_problem(column.name)) {
-        return "its name " + *problem;
-    }
-    if (!is_utf8(column.type)) {
-        return "its type is not valid UTF-8";
-    }
-    if (column.default_value && column.default_value->contains('\0')) {
-        return "its default contains a NUL byte";
-    }
-    if (column.default_value && !is_utf8(*column.default_value)) {
-        return "its default is not valid UTF-8";
-    }
-    return std::nullopt;
-}
-
-[[nodiscard]] auto check_table(const table &table) -> std::expected<void, pg::error> {
-    const auto name = spelled_name(table.name);
-    if (table.name.schema) {
-        if (const auto problem = name_problem(*table.name.schema)) {
-            return std::unexpected(table_error(name, "the name of its schema " + *problem));
-        }
-    }
-    if (const auto problem = name_problem(table.name.name)) {
-        return std::unexpected(table_error(name, "its name " + *problem));
-    }
-    for (const auto &column : table.columns) {
-        if (const auto problem = column_problem(column)) {
-            return std::unexpected(column_error(name, column.name, *problem));
-        }
-    }
-    return {};
-}
 
 // ---------------------------------------------------------------------------
 // Types

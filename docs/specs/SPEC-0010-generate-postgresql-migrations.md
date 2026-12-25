@@ -137,12 +137,20 @@ atlas_add_migrations(app_migrations
     when a column is nullable, `identity`, `default`, `primary_key`, and empty `unique`
     and `foreign_keys` lists. `default` holds the SQL literal that the DDL generator
     writes. A column with `generated()` and a default has `default` and no `identity`.
+    `tables` and `columns` are always there: `"tables": []` is a schema without tables.
 12. Constraints list their columns, although a mapping can only give one today. Adding
     composite keys then needs no new `format`.
 13. Tables are sorted by schema and name, comparing bytes. Columns, unique constraints and
     foreign keys follow the order of the mapping.
 14. The same schema gives the same bytes on every supported compiler, in the layout above,
     with `\n` line endings and one at the end of the file.
+    - In a string, only what JSON requires is escaped: `"`, `\`, and the characters below
+      U+0020. Those are `\b`, `\f`, `\n`, `\r` and `\t`, or `\u001f` with lower-case
+      digits. Everything else is written as UTF-8.
+    - Reading is less strict than writing. Spacing, line endings and the order of fields
+      and tables do not matter, and `"not_null": false` or an empty `unique` or
+      `foreign_keys` means the same as leaving the field out. A field that appears twice is
+      an error, because one of the two would be skipped.
 
 ### Rules: `make`
 

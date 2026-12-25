@@ -1,0 +1,67 @@
+{
+  "format": 1,
+  "dialect": "postgresql",
+  "parent": "0001_initial",
+  "tables": [
+    {
+      "name": "settings",
+      "columns": []
+    },
+    {
+      "schema": "app",
+      "name": "posts",
+      "columns": [
+        { "name": "id", "type": "bigint", "not_null": true, "identity": "by default" },
+        { "name": "title", "type": "text", "not_null": true, "default": "'untitled'" },
+        { "name": "user_id", "type": "bigint" }
+      ],
+      "primary_key": { "name": "posts_pkey", "columns": ["id"] },
+      "unique": [
+        { "name": "posts_title_key", "columns": ["title"] }
+      ],
+      "foreign_keys": [
+        {
+          "name": "posts_user_id_fkey",
+          "columns": ["user_id"],
+          "references": { "schema": "app", "table": "users", "columns": ["id"] }
+        }
+      ]
+    },
+    {
+      "schema": "app",
+      "name": "users",
+      "columns": [
+        { "name": "id", "type": "bigint", "not_null": true, "identity": "by default" },
+        { "name": "score", "type": "double precision", "default": "0.5" },
+        { "name": "motto", "type": "character varying(80)", "default": "E'caf\\\\é \"noir\"\n\tnow/later'" }
+      ],
+      "primary_key": { "name": "users_pkey", "columns": ["id"] }
+    },
+    {
+      "schema": "app",
+      "name": "votes",
+      "columns": [
+        { "name": "user_id", "type": "bigint", "not_null": true },
+        { "name": "post_id", "type": "bigint", "not_null": true },
+        { "name": "setting", "type": "text" }
+      ],
+      "primary_key": { "name": "votes_pkey", "columns": ["user_id", "post_id"] },
+      "unique": [
+        { "name": "votes_setting_key", "columns": ["setting"] },
+        { "name": "votes_post_id_setting_key", "columns": ["post_id", "setting"] }
+      ],
+      "foreign_keys": [
+        {
+          "name": "votes_user_id_fkey",
+          "columns": ["user_id"],
+          "references": { "schema": "app", "table": "users", "columns": ["id"] }
+        },
+        {
+          "name": "votes_setting_fkey",
+          "columns": ["setting"],
+          "references": { "table": "settings", "columns": ["name"] }
+        }
+      ]
+    }
+  ]
+}

@@ -58,6 +58,9 @@ target_compile_features(${TEST_SUITE} PRIVATE cxx_std_26)
 # Disable Boost.UT C++20 modules (CI compilers may enable modules automatically)
 target_compile_definitions(${TEST_SUITE} PRIVATE BOOST_UT_DISABLE_MODULE)
 
+# Where the tests find the files they compare with.
+target_compile_definitions(${TEST_SUITE} PRIVATE ATLAS_TEST_DATA_DIR="${CMAKE_CURRENT_LIST_DIR}/data")
+
 # ######################################################################################################################
 # Enable compiler warnings
 # ######################################################################################################################

@@ -149,8 +149,8 @@ ut::suite<"migrate/describe"> migrate_describe_suite = [] {
                              {.name = "nickname", .type = "text"},
                              {.name = "score", .type = "double precision", .not_null = true, .default_value = "0.5"},
                              {.name = "favourite_id", .type = "bigint"}},
-                 .primary_key = atlas::migrate::key_constraint{{"id"}},
-                 .unique = {{{"email"}}},
+                 .primary_key = atlas::migrate::key_constraint{.columns = {"id"}},
+                 .unique = {{.columns = {"email"}}},
                  .foreign_keys = {{.columns = {"favourite_id"},
                                    .referenced_table = {.schema = std::nullopt, .name = "posts"},
                                    .referenced_columns = {"id"}}}},
@@ -160,8 +160,8 @@ ut::suite<"migrate/describe"> migrate_describe_suite = [] {
                              {.name = "author_email", .type = "text", .not_null = true},
                              {.name = "title", .type = "text", .not_null = true, .default_value = "'O''Reilly'"},
                              {.name = "revision", .type = "integer", .not_null = true, .default_value = "7"}},
-                 .primary_key = atlas::migrate::key_constraint{{"id"}},
-                 .unique = {{{"user_id"}}, {{"author_email"}}},
+                 .primary_key = atlas::migrate::key_constraint{.columns = {"id"}},
+                 .unique = {{.columns = {"user_id"}}, {.columns = {"author_email"}}},
                  .foreign_keys = {{.columns = {"user_id"},
                                    .referenced_table = {.schema = "app", .name = "users"},
                                    .referenced_columns = {"id"}},
@@ -192,7 +192,7 @@ ut::suite<"migrate/describe"> migrate_describe_suite = [] {
                                                    make_column("other", &Entity::other, unique()))));
 
         expect((described.has_value() && described->tables.size() == 1) >> fatal);
-        expect(described->tables.front().unique == std::vector<atlas::migrate::key_constraint>{{{"other"}}});
+        expect(described->tables.front().unique == std::vector<atlas::migrate::key_constraint>{{.columns = {"other"}}});
     };
 
     "a table can reference itself"_test = [] {

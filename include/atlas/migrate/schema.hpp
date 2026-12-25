@@ -5,8 +5,8 @@
 // A PostgreSQL schema as ordinary runtime values. describe() makes one from a
 // mapping; nothing here depends on the mapped types.
 //
-// Constraints list their columns, although a mapping can only give one today, and
-// have no names, because a mapping does not name them.
+// Constraints list their columns, although a mapping can only give one today. A
+// mapping does not name them, so describe() leaves their names empty.
 
 #include <optional>
 #include <string>
@@ -33,12 +33,14 @@ struct column {
 };
 
 struct key_constraint {
+    std::string name{}; // empty until one is chosen
     std::vector<std::string> columns{};
 
     [[nodiscard]] auto operator==(const key_constraint &) const -> bool = default;
 };
 
 struct foreign_key_constraint {
+    std::string name{}; // empty until one is chosen
     std::vector<std::string> columns{};
     table_name referenced_table{};
     std::vector<std::string> referenced_columns{};
