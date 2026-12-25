@@ -198,7 +198,7 @@ Every command exits with 0 on success, 1 when there is a problem to fix, and 2 w
 | `--directory <path>` | Where the migrations are. Without it, the `DIRECTORY` given to CMake |
 | `--lock-timeout <seconds>` | How long a statement waits for a lock on a table, because every later query on that table waits behind it. 0 waits forever. Without it, 10 |
 
-Other users of the machine can see the arguments of a program, so do not put a password in `--database`. Use the password file or `PGPASSWORD`.
+Other users of the machine can see the arguments of a program, so do not put a password in `--database`. Use the password file or `PGPASSWORD`. In a URI, a character such as `/` or `@` in a password has to be percent-encoded: if it is not, libpq takes part of the password for a host or a port, and its error can show that part.
 
 **What runs.** Each migration runs on a new connection, in one transaction. A migration that fails leaves nothing behind: correct its file and run `apply` again. The settings of the role apply, as with `psql`, so its `search_path` decides where a table without a schema goes. Two `apply` commands can start at once: one waits for the other, and each migration runs once. The wait uses a lock of the session, so connect to PostgreSQL directly and not through a pooler in transaction mode.
 
