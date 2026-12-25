@@ -292,6 +292,7 @@ target_sources(
     FILES ${migrate_headers}
 )
 target_link_libraries(${MIGRATE_TARGET} PUBLIC ${PROJECT_NAME_LOWERCASE})
+include(cmake/AtlasAddMigrations.cmake)
 
 if(CMAKE_SKIP_INSTALL_RULES)
     add_library(
@@ -344,6 +345,12 @@ install(
         COMPONENT "${PROJECT_NAME}_Runtime"
     FILE_SET public_headers
         COMPONENT "${PROJECT_NAME}_Development"
+)
+# Next to the package config, which includes it.
+install(
+    FILES cmake/AtlasAddMigrations.cmake
+    DESTINATION "${${PROJECT_NAME}_INSTALL_CMAKEDIR}"
+    COMPONENT "${PROJECT_NAME}_Development"
 )
 
 

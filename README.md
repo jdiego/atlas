@@ -81,7 +81,7 @@ for (const auto& statement : atlas::create_schema_sql(schema)) {
 
 ### Describe a schema at run time
 
-`atlas::migrate::describe(schema)` returns the same schema as ordinary values: tables, columns, defaults and constraints. It is the first part of the migrations planned for Atlas, and lives in its own CMake target, `atlas::migrate`, so an application that links only `atlas::atlas` does not get it.
+`atlas::migrate::describe(schema)` returns the same schema as ordinary values: tables, columns, defaults and constraints. [Migrations](#migrations) are built on it. It lives in its own CMake target, `atlas::migrate`, so an application that links only `atlas::atlas` does not get it.
 
 ```cpp
 #include <atlas/migrate/describe.hpp>
@@ -95,6 +95,108 @@ if (!described) {
 It returns an error, and does not throw, when the mapping cannot become a valid schema. That includes the checks of `mapping_of<T>()`, which a table passed directly to `make_storage()` skips.
 
 Column types are described under the names that PostgreSQL reports, such as `double precision` for `FLOAT8`. Atlas knows these names for the types it maps itself and for other common ones, such as `VARCHAR(80)`, `NUMERIC(10,2)` and `JSONB`. For any other type, write the `sql_name` of your `pg_type` exactly as PostgreSQL reports it, because Atlas cannot ask the server: `bit varying(5)`, not `VARBIT(5)`. `SELECT format_type(atttypid, atttypmod) FROM pg_attribute` shows the name for an existing column.
+
+## Migrations
+
+Atlas writes the SQL that takes a database from one version of the mapping to the next. It compares the mapping with a snapshot of the last version, so it never connects to a database.
+
+Each project builds its own program for this, from a header that includes the mapped structs and defines the schema:
+
+```cmake
+find_package(atlas CONFIG REQUIRED)
+
+atlas_add_migrations(app_migrations
+    SCHEMA_HEADER app/schema.hpp        # includes only the mapped structs
+    SCHEMA        app::schema           # a constexpr result of make_schema or make_storage
+    DIRECTORY     ${CMAKE_CURRENT_SOURCE_DIR}/migrations)
+```
+
+The header is found from the current source directory. If it needs other directories or libraries, add them to `app_migrations` with `target_include_directories` or `target_link_libraries`. An application can also run the commands itself, with `atlas::migrate::run_command()` from `<atlas/migrate/command.hpp>`.
+
+### Write a migration
+
+After a change to the mapping, build the program and give the migration a name, in lower-case letters, digits and underscores:
+
+```bash
+./build/app_migrations make add_user_phone
+```
+
+This adds a folder to the directory. Commit all of it, `head` included:
+
+```
+migrations/
+  head                     the name of the newest migration
+  0001_initial/            up.sql   schema.json
+  0002_add_user_phone/     up.sql   schema.json
+```
+
+`up.sql` is what runs, and `schema.json` is the schema after it. Read `up.sql` before you run it: a statement that can fail on existing rows, or that rewrites a table, has a `-- warning:` comment above it. If nothing changed, `make` writes nothing.
+
+| Option of `make` | Use |
+| --- | --- |
+| `--rename-table <old>=<new>` | A table has a new name. Without this, it is a drop and a new table |
+| `--rename-column <table>.<old>=<new>` | The same for a column. `<table>` is the new name, if the table is renamed too |
+| `--allow-destructive` | Allows dropping tables and columns. Without it, `make` lists the drops, suggests renames that fit, and writes nothing |
+| `--empty` | Writes a migration for a change of data, with one step for you to write. The mapping must have no changes |
+| `--manual` | Writes one step that lists every change, for you to write the SQL. The mapping must have changes |
+
+Names in options are written as in the mapping, such as `app.users`, and both rename options can be repeated. A column with a dot in its name, or any name with a `=`, cannot be given in them.
+
+Some changes need a person, such as most type changes and a new `NOT NULL` column without a default. Atlas leaves a step for each, and `make` says how many there are:
+
+```sql
+-- atlas: todo
+-- Make these changes:
+--   change the type of users.age from text to integer
+SELECT 'this step is not written yet'::integer;
+```
+
+Replace all of it with your own SQL. Until then the statement fails, so the migration cannot be run by mistake.
+
+`make` does not write `CREATE SCHEMA` or `CREATE EXTENSION`. Add them yourself to the first migration that needs them, before the first statement:
+
+```sql
+CREATE SCHEMA app;
+-- atlas: next
+CREATE TABLE "app"."users" (
+```
+
+### Edit up.sql
+
+Lines that start with `-- atlas:` are instructions, and any other spelling of them is an error:
+
+| Line | Meaning |
+| --- | --- |
+| `-- atlas: next` | Starts the next section. Each section needs a statement |
+| `-- atlas: destructive` | At the top of the file: it drops a table or a column |
+| `-- atlas: no-transaction` | At the top of the file: it runs outside a transaction, and has only one section |
+| `-- atlas: todo` | You have to write this section |
+
+Do not write `BEGIN`, `COMMIT` or `ROLLBACK`: whoever runs the file controls the transaction.
+
+### Check the migrations
+
+```bash
+./build/app_migrations check
+```
+
+`check` fails if a file is missing or not valid, if a step is not written yet, if the migrations do not follow each other, or if the mapping has a change without a migration. Run it in CI: it needs no database. When two branches each add a migration, `check` also fails after the merge. Delete one of the two folders, after you copy any SQL you wrote in it, put the name of the other in `head`, and run `make` again.
+
+Both commands exit with 0 on success, 1 when there is a problem to fix, and 2 when the command line is wrong.
+
+### Run a migration
+
+Atlas does not run migrations yet, and does not record which ones ran. Until it does, run each new file once, in order, with `psql`:
+
+```bash
+psql -v ON_ERROR_STOP=1 -1 -f migrations/0002_add_user_phone/up.sql
+```
+
+`-1` runs the file in one transaction, and `ON_ERROR_STOP` stops at the first error, so a migration that fails changes nothing. A file with `-- atlas: no-transaction`, for example to run `CREATE INDEX CONCURRENTLY`, runs without `-1`:
+
+```bash
+psql -v ON_ERROR_STOP=1 -f migrations/0003_index_user_phone/up.sql
+```
 
 ## Configure the runtime
 
@@ -545,7 +647,7 @@ The test user needs permission to create and drop temporary databases because re
 
 ## Current boundaries
 
-Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, automatic production schema synchronization, or composite primary keys.
+Atlas does not yet include an identity map, Unit of Work, implicit dirty tracking, a command that runs migrations, or composite primary keys.
 
 Sessions run selects with inner and left joins, projections, grouping, totals, and views, and updates and removals of one entity. The free functions `atlas::select`, `atlas::insert`, `atlas::update`, and `atlas::remove` build the same statements as SQL only: call `to_command()` to get the text and its parameters, or the reason the query could not be rendered.
 

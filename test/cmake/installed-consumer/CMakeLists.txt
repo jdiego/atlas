@@ -40,7 +40,16 @@ add_executable(atlas_installed_migrate_consumer migrate.cpp "${CMAKE_CURRENT_BIN
 target_link_libraries(atlas_installed_migrate_consumer PRIVATE atlas::migrate)
 target_compile_features(atlas_installed_migrate_consumer PRIVATE cxx_std_26)
 
-# The program above proves that migrate.cpp is valid, so a failure here means
+# find_package() also provides the function that builds a migration program.
+set(migrations_directory "${CMAKE_CURRENT_BINARY_DIR}/migrations")
+atlas_add_migrations(
+    atlas_installed_migrations
+    SCHEMA_HEADER "${CMAKE_CURRENT_LIST_DIR}/../migrations-program/schema.hpp"
+    SCHEMA migrations_program::schema
+    DIRECTORY "${migrations_directory}"
+)
+
+# The program that links atlas::migrate proves that migrate.cpp is valid, so a failure here means
 # that atlas::atlas does not carry the migrations code.
 try_compile(ATLAS_MIGRATE_LINKS_WITH_ATLAS_ALONE
     SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/migrate.cpp"
@@ -56,6 +65,14 @@ endif()
 enable_testing()
 add_test(NAME atlas_installed_consumer COMMAND atlas_installed_consumer)
 add_test(NAME atlas_installed_migrate_consumer COMMAND atlas_installed_migrate_consumer)
+add_test(
+    NAME atlas_installed_migrations
+    COMMAND
+        ${CMAKE_COMMAND}
+        -DATLAS_PROGRAM=$<TARGET_FILE:atlas_installed_migrations>
+        "-DATLAS_MIGRATIONS_DIRECTORY=${migrations_directory}"
+        -P ${CMAKE_CURRENT_LIST_DIR}/../check_migrations_program.cmake
+)
 add_test(
     NAME atlas_package_config_libpq_floor
     COMMAND
