@@ -204,7 +204,7 @@ Other users of the machine can see the arguments of a program, so do not put a p
 
 **The history.** Atlas records each migration in the table `public.atlas_migrations`, with a checksum of its `up.sql`. Never edit, rename or delete a migration after it ran: `apply` then runs nothing and names the one that differs. Make a new migration instead. A database that has more migrations than the directory, such as after you go back to an older version of the application, is not an error.
 
-**The privileges.** The first `apply` creates that table, so the role needs `CREATE` on the schema `public`, which by default only the owner of the database has. After that it needs `SELECT`, `INSERT` and `UPDATE` on the table, and whatever the migrations themselves need.
+**The privileges.** The first `apply` creates that table, so the role needs `CREATE` on the schema `public`, which by default only the owner of the database has. After that it needs `SELECT`, `INSERT` and `UPDATE` on the table, and whatever the migrations themselves need. The table has to belong to that role, to the owner of the database or to a superuser. `apply` refuses any other owner, because the owner of a table can add a trigger to it, and the trigger would run as the role that applies the migrations.
 
 **What `up.sql` cannot do.** It is SQL and not a `psql` script, so `\copy` and `COPY … FROM STDIN` do not work. If a statement ends the transaction, such as a `COMMIT` in the middle of a section, the database may be partly changed. Atlas then records the migration as unfinished, and `apply` runs nothing more on that database.
 

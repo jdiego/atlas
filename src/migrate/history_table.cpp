@@ -33,7 +33,11 @@ SELECT current_user,
         FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped),
        pg_catalog.has_table_privilege(c.oid, 'SELECT'),
        pg_catalog.has_table_privilege(c.oid, 'INSERT'),
-       pg_catalog.has_table_privilege(c.oid, 'UPDATE')
+       pg_catalog.has_table_privilege(c.oid, 'UPDATE'),
+       pg_catalog.pg_get_userbyid(c.relowner),
+       (SELECT o.rolsuper OR o.rolname = current_user OR o.oid = d.datdba
+        FROM pg_catalog.pg_roles o, pg_catalog.pg_database d
+        WHERE o.oid = c.relowner AND d.datname = pg_catalog.current_database())
 FROM pg_catalog.pg_namespace n
 LEFT JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = 'atlas_migrations'
 WHERE n.nspname = 'public')";
@@ -96,6 +100,14 @@ constexpr std::string_view record_sql =
     }
     if (kind != "r" && kind != "p") {
         return refused(std::format("{} is not a table, so it cannot be the history.", history_table));
+    }
+    // The owner can add a trigger, which runs with the privileges of the role that writes.
+    if (!is_true(9)) {
+        return refused(std::format(
+            "{0} belongs to the role {1}, which is not the role of this connection, the owner of the database or a "
+            "superuser. That role can make the table run code as {2}. If this is your history, check its rows and "
+            "its triggers, and then change its owner with ALTER TABLE {0} OWNER TO.",
+            history_table, printable(text_at(*found, 0, 8)), role));
     }
     if (const auto columns = text_at(*found, 0, 4); columns != expected_columns) {
         return refused(std::format("{} does not have the columns of this version of Atlas. A later version may have "

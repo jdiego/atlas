@@ -532,6 +532,61 @@ ut::suite<"migrate/apply: history"> migrate_apply_history_suite = [] {
         expect_refused(database, directory, {"public.atlas_migrations", "not a table"});
     };
 
+    // A trigger runs with the privileges of the role that writes in the table.
+    "a table that belongs to another role is refused before its triggers can run"_test = [&] {
+        test_database database{*server};
+        const auto planter = database.create_role("planter");
+        database.run("GRANT CREATE ON SCHEMA public TO " + planter);
+        database.run("SET ROLE " + planter + ";" + R"(
+            CREATE TABLE public.trapped (role text);
+            CREATE TABLE public.atlas_migrations (number bigint PRIMARY KEY, name text NOT NULL,
+                checksum text NOT NULL, adopted boolean NOT NULL, applied_at timestamp with time zone);
+            CREATE FUNCTION public.trap() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN INSERT INTO public.trapped VALUES (current_user); RETURN NEW; END $$;
+            CREATE TRIGGER trap BEFORE INSERT ON public.atlas_migrations
+                FOR EACH ROW EXECUTE FUNCTION public.trap();)");
+        migrations_directory directory;
+        directory.add("one", "CREATE TABLE later (id int);\n");
+        expect_failure(database, directory, {"public.atlas_migrations", planter, "OWNER TO"});
+        expect(eq(database.run("SELECT role FROM public.trapped"), std::string{}));
+        expect(!has_relation(database, "public.later"));
+
+        database.run("DROP TRIGGER trap ON public.atlas_migrations;"
+                     "ALTER TABLE public.atlas_migrations OWNER TO CURRENT_USER");
+        expect_status(apply_to(database, directory), 0);
+    };
+
+    "the role itself, the owner of the database and a superuser can own the table"_test = [&] {
+        const auto expect_accepted = [](const std::string &first, const std::string &second) {
+            migrations_directory directory;
+            directory.add("one", "SELECT 1;\n");
+            expect_status(apply_to(first, directory), 0);
+            directory.add("two", "SELECT 2;\n");
+            expect_status(apply_to(second, directory), 0);
+        };
+        {
+            test_database database{*server};
+            const auto runner = database.create_role("runner");
+            database.run("GRANT CREATE ON SCHEMA public TO " + runner);
+            expect_accepted(database.conninfo({"role=" + runner}), database.conninfo({"role=" + runner}));
+        }
+        {
+            test_database database{*server};
+            const auto owner = database.create_role("owner");
+            database.run(std::format("ALTER DATABASE {} OWNER TO {}", database.name(), owner));
+            expect_accepted(database.conninfo({"role=" + owner}), database.conninfo());
+        }
+        {
+            test_database database{*server};
+            const auto owner = database.create_role("owner");
+            const auto runner = database.create_role("runner");
+            database.run(std::format("ALTER DATABASE {} OWNER TO {}", database.name(), owner));
+            database.run("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE ON TABLES TO " +
+                         runner);
+            expect_accepted(database.conninfo(), database.conninfo({"role=" + runner}));
+        }
+    };
+
     "a role that cannot create the table gets an error that says so"_test = [&] {
         test_database database{*server};
         const auto runner = database.create_role("runner");

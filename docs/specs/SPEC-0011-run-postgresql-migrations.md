@@ -117,6 +117,9 @@ Also part of rule 10:
   history. Atlas grants nothing.
 - A table with other columns than these is refused, because a later version of Atlas
   may have written it.
+- A table is refused if its owner is not the role of the connection, the owner of the
+  database or a superuser. The owner can add a trigger, which runs with the privileges of
+  the role that writes in the table.
 
 11. The history must match the files: its numbers go from 1 without gaps, and each row has
     the name and the checksum of the migration with that number. The checksum of an
