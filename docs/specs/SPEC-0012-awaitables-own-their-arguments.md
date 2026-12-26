@@ -1,6 +1,6 @@
 # SPEC-0012 — Awaitables Own Their Arguments
 
-**Status:** In delivery
+**Status:** Delivered
 **Date:** 2026-12-25
 **Areas:** async-runtime, data-mapper, ci
 **Components:** include/atlas/runtime, include/atlas/async, src/async, .github/workflows
