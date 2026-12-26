@@ -43,6 +43,9 @@ public:
 
     [[nodiscard]] auto exec(std::string_view sql) -> std::expected<result, error>;
     [[nodiscard]] auto exec_params(std::string_view sql, text_parameters params) -> std::expected<result, error>;
+    // Has PostgreSQL parse one statement, without running it. The statement stays in the
+    // session under this name. With an empty name, the next query replaces it.
+    [[nodiscard]] auto prepare(std::string_view name, std::string_view sql) -> std::expected<void, error>;
 
     [[nodiscard]] auto send_query(std::string_view sql) -> std::expected<void, error>;
     [[nodiscard]] auto send_query_params(std::string_view sql, text_parameters params) -> std::expected<void, error>;

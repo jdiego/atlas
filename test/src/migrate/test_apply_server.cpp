@@ -1,5 +1,5 @@
 // The `apply` command on a server (SPEC-0011, rules 4, 9 to 18 and 22). Each test has a
-// database of its own.
+// database of its own. test_no_transaction_server.cpp has rules 19 to 21.
 #include <boost/ut.hpp>
 
 #include "../../async/async_test_support.hpp"
@@ -22,11 +22,6 @@ namespace apply_server_fixture {
 
 using namespace migrate_test;
 
-// `--retry` does not exist yet, so no message suggests it.
-void expect_no_later_command(const std::string &text) {
-    expect_without(text, "--retry");
-}
-
 // apply fails, and names each of the parts.
 auto expect_failure(const test_database &database, const migrations_directory &directory,
                     const std::vector<std::string_view> &parts, const words &options = {}) -> command_result {
@@ -35,7 +30,6 @@ auto expect_failure(const test_database &database, const migrations_directory &d
     for (const auto part : parts) {
         expect_contains(result.errors, part);
     }
-    expect_no_later_command(result.output + result.errors);
     return result;
 }
 
@@ -224,7 +218,7 @@ ut::suite<"migrate/apply: failures"> migrate_apply_failures_suite = [] {
             directory.add("more", "CREATE TABLE more (id bigint);\n");
             const auto result = expect_failure(database, directory,
                                                {"0001_initial/up.sql", "section 1", "line 1", "may be partly changed",
-                                                "unfinished", "adopt 0001_initial"});
+                                                "unfinished", "apply --retry 0001_initial", "adopt 0001_initial"});
             expect_without(result.errors, "adopt <migration>");
             expect(eq(result.errors.contains("division by zero"), up_sql.contains("1/0"))) << result.errors;
             expect(has_relation(database, "kept")) << up_sql;
@@ -234,8 +228,9 @@ ut::suite<"migrate/apply: failures"> migrate_apply_failures_suite = [] {
             const auto rows = database.run("TABLE public.atlas_migrations");
             // Also when a person has corrected the file.
             directory.write("0001_initial/up.sql", "SELECT 1;\n");
-            const auto next = expect_failure(database, directory,
-                                             {"0001_initial", "unfinished", "cannot know", "adopt 0001_initial"});
+            const auto next = expect_failure(
+                database, directory,
+                {"0001_initial", "unfinished", "cannot know", "apply --retry 0001_initial", "adopt 0001_initial"});
             expect_without(next.errors, "differ");
             expect(!has_relation(database, "more"));
             expect(eq(database.run("TABLE public.atlas_migrations"), rows));
@@ -350,16 +345,6 @@ ut::suite<"migrate/apply: failures"> migrate_apply_failures_suite = [] {
         }
     };
 
-    "a file outside a transaction is an error for now, and nothing runs"_test = [&] {
-        const test_database database{*server};
-        migrations_directory directory;
-        directory.add("initial", "CREATE TABLE a (id int);\n");
-        directory.add("index", "-- atlas: no-transaction\nCREATE INDEX CONCURRENTLY ON a (id);\n");
-        expect_failure(database, directory, {"0002_index/up.sql", "-- atlas: no-transaction"});
-        expect(!has_relation(database, "a"));
-        expect(!has_relation(database, "public.atlas_migrations"));
-    };
-
     "the password is not printed when the server refuses the connection"_test = [&] {
         const test_database database{*server};
         migrations_directory directory;
@@ -367,10 +352,12 @@ ut::suite<"migrate/apply: failures"> migrate_apply_failures_suite = [] {
         // Also when the server takes the password, since the database does not exist.
         const auto absent = atlas_test::with_database(*server, "atlas_absent");
         const bool is_uri = absent.contains("://");
-        const auto result = apply_to(is_uri ? absent : "password=hunter2 " + absent, directory);
-        expect_status(result, 1);
-        expect_contains(result.errors, "atlas_absent");
-        expect_without(result.output + result.errors, "hunter2");
+        for (const words &command : std::vector<words>{{"apply"}, {"plan"}, {"status"}, {"adopt", "0001_initial"}}) {
+            const auto result = run_on(is_uri ? absent : "password=hunter2 " + absent, directory, command);
+            expect_status(result, 1);
+            expect_contains(result.errors, "atlas_absent");
+            expect_without(result.output + result.errors, "hunter2");
+        }
     };
 };
 
@@ -430,6 +417,31 @@ ut::suite<"migrate/apply: history"> migrate_apply_history_suite = [] {
         expect_refused(database, directory, {"0002_two"});
     };
 
+    "an edited, renamed or deleted file stops every command"_test = [&] {
+        const test_database database{*server};
+        migrations_directory edited;
+        prepare(database, edited);
+        edited.write("0002_two/up.sql", "CREATE TABLE b (id bigint);\n");
+        migrations_directory renamed;
+        renamed.add("one", "CREATE TABLE a (id int);\n");
+        renamed.add("second", "CREATE TABLE b (id int);\n");
+        renamed.add("three", "CREATE TABLE c (id int);\n");
+        migrations_directory deleted;
+        deleted.add("one", "CREATE TABLE a (id int);\n");
+        deleted.add("two", "CREATE TABLE b (id int);\n");
+        deleted.add("three", "CREATE TABLE c (id int);\n");
+        deleted.remove("0002_two");
+        const auto rows = database.run("TABLE public.atlas_migrations");
+        for (const auto *const directory : {&edited, &renamed, &deleted}) {
+            for (const words &command : std::vector<words>{{"apply"}, {"plan"}, {"status"}, {"adopt", "0003_three"}}) {
+                const auto result = run_on(database, *directory, command);
+                expect_status(result, 1);
+                expect_contains(result.errors, "0002_two");
+            }
+        }
+        expect(eq(database.run("TABLE public.atlas_migrations"), rows));
+    };
+
     "a history with a gap is refused"_test = [&] {
         const test_database database{*server};
         migrations_directory directory;
@@ -460,8 +472,10 @@ ut::suite<"migrate/apply: history"> migrate_apply_history_suite = [] {
         // An unfinished one is still a problem, and so is a gap.
         database.run("UPDATE public.atlas_migrations SET applied_at = NULL WHERE number = 3");
         expect_refused(database, directory, {"0003_three", "unfinished", "not in the directory"});
-        // adopt would refuse a migration that is not in the directory.
-        expect_without(apply_to(database, directory).errors, "adopt");
+        // Both would refuse a migration that is not in the directory.
+        const auto errors = apply_to(database, directory).errors;
+        expect_without(errors, "adopt");
+        expect_without(errors, "--retry");
         database.run("DELETE FROM public.atlas_migrations WHERE number = 2");
         expect_refused(database, directory, {"0003_three", "2"});
     };

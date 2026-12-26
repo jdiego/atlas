@@ -42,6 +42,7 @@ run("${ATLAS_PROGRAM}" 1 "Error while connecting to the database" plan)
 run("${ATLAS_PROGRAM}" 1 "Error while connecting to the database" status)
 run("${ATLAS_PROGRAM}" 1 "Error while connecting to the database" adopt 0001_initial)
 run("${ATLAS_PROGRAM}" 1 "is not in the directory" adopt 0002_later)
+run("${ATLAS_PROGRAM}" 1 "is not in the directory" apply --retry 0002_later)
 run("${ATLAS_PROGRAM}" 2 "usage:" apply --lock-timeout soon)
 
 if(ATLAS_NEXT_PROGRAM)

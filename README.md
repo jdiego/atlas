@@ -169,7 +169,7 @@ Lines that start with `-- atlas:` are instructions, and any other spelling of th
 | --- | --- |
 | `-- atlas: next` | Starts the next section. Each section needs a statement |
 | `-- atlas: destructive` | At the top of the file: it drops a table or a column |
-| `-- atlas: no-transaction` | At the top of the file: it runs outside a transaction, and has only one section |
+| `-- atlas: no-transaction` | At the top of the file: it runs outside a transaction, and has only one statement |
 | `-- atlas: todo` | You have to write this section |
 
 Do not write `BEGIN`, `COMMIT` or `ROLLBACK`: `apply` controls the transaction.
@@ -196,17 +196,50 @@ Every command exits with 0 on success, 1 when there is a problem to fix, and 2 w
 | --- | --- |
 | `--database <conninfo>` | A libpq connection string or URI. Without it, libpq uses its environment variables, such as `PGHOST` and `PGDATABASE`, and its password file, as `psql` does |
 | `--directory <path>` | Where the migrations are. Without it, the `DIRECTORY` given to CMake |
-| `--lock-timeout <seconds>` | Only for `apply`. How long a statement waits for a lock on a table, because every later query on that table waits behind it. 0 waits forever. Without it, 10 |
+| `--lock-timeout <seconds>` | Only for `apply`. How long a statement waits for a lock on a table, because every later query on that table waits behind it. 0 waits forever. Without it, 10. It does not apply to a file that runs outside a transaction |
+| `--retry <migration>` | Only for `apply`. Runs an unfinished migration again, and then the pending ones after it. See [Finish an unfinished migration](#finish-an-unfinished-migration) |
 
 Other users of the machine can see the arguments of a program, so do not put a password in `--database`. Use the password file or `PGPASSWORD`. In a URI, a character such as `/` or `@` in a password has to be percent-encoded: if it is not, libpq takes part of the password for a host or a port, and its error can show that part.
 
-**What runs.** Each migration runs on a new connection, in one transaction. A migration that fails leaves nothing behind: correct its file and run `apply` again. The settings of the role apply, as with `psql`, so its `search_path` decides where a table without a schema goes. Two `apply` commands can start at once: one waits for the other, and each migration runs once. The wait uses a lock of the session, so connect to PostgreSQL directly and not through a pooler in transaction mode.
+**What runs.** Each migration runs on a new connection, in one transaction, unless its file has `-- atlas: no-transaction`. A migration that fails in its transaction leaves nothing behind: correct its file and run `apply` again. The settings of the role apply, as with `psql`, so its `search_path` decides where a table without a schema goes. Two `apply` commands can start at once: one waits for the other, and each migration runs once. The wait uses a lock of the session, so connect to PostgreSQL directly and not through a pooler in transaction mode.
 
 **The history.** Atlas records each migration in the table `public.atlas_migrations`, with a checksum of its `up.sql`. Never edit, rename or delete a migration after it ran: `apply`, `plan`, `status` and `adopt` then stop and name the one that differs. Make a new migration instead. A database that has more migrations than the directory, such as after you go back to an older version of the application, is not an error.
 
 **The privileges.** The first `apply` or `adopt` creates that table, so the role needs `CREATE` on the schema `public`, which by default only the owner of the database has. After that it needs `SELECT`, `INSERT` and `UPDATE` on the table, and whatever the migrations themselves need. `adopt` needs the same for the table, and `plan` and `status` only need `SELECT`. The table has to belong to that role, to the owner of the database or to a superuser. The commands refuse any other owner, because the owner of a table can add a trigger to it, and the trigger would run as the role that applies the migrations.
 
-**What `up.sql` cannot do.** It is SQL and not a `psql` script, so `\copy` and `COPY … FROM STDIN` do not work. If a statement ends the transaction, such as a `COMMIT` in the middle of a section, the database may be partly changed. Atlas then records the migration as unfinished, and `apply` runs nothing more on that database until a person has looked at it. When you have finished the migration by hand, record that with `adopt` and its name.
+**What `up.sql` cannot do.** It is SQL and not a `psql` script, so `\copy` and `COPY … FROM STDIN` do not work. If a statement ends the transaction, such as a `COMMIT` in the middle of a section, the database may be partly changed. Atlas then records the migration as [unfinished](#finish-an-unfinished-migration), and `apply` runs nothing more on that database until a person has looked at it.
+
+### Run a statement outside a transaction
+
+PostgreSQL refuses some statements in a transaction, such as `CREATE INDEX CONCURRENTLY` and `VACUUM`. Write a migration for each one with `make <name> --empty`, and put `-- atlas: no-transaction` at the top of its `up.sql`:
+
+```sql
+-- atlas: no-transaction
+CREATE INDEX CONCURRENTLY users_phone ON users (phone);
+```
+
+The file holds exactly one statement. With two of them, or with a syntax error, `apply` runs nothing of the file, and the migration stays pending. No timeout stops the statement: `lock_timeout`, `statement_timeout` and `transaction_timeout` are 0 while it runs. Another `apply` that starts meanwhile waits until it ends.
+
+PostgreSQL cannot take back such a statement if it fails half way. So Atlas records that the migration started before it runs the statement, and that it finished afterwards.
+
+### Finish an unfinished migration
+
+A migration is unfinished if it started and Atlas does not know that it finished: a statement outside a transaction failed, the connection was lost or `apply` was stopped while it ran, or a file ended its own transaction. Atlas cannot know what is left in the database, so `apply` runs nothing until you have looked at it. First make sure with `status` that it is not still running. Then there are two ways out.
+
+Remove what it left, and run it again. For example, an index that `CREATE INDEX CONCURRENTLY` could not finish stays behind as an invalid index:
+
+```bash
+psql -d app -c 'DROP INDEX CONCURRENTLY users_phone'
+./build/app_migrations apply --retry 0003_index_user_phone --database "host=localhost dbname=app"
+```
+
+You can correct the file before that: `--retry` runs it as it is now. Then it runs the pending migrations after it. If it fails again, the migration stays unfinished. `--retry` refuses a migration that is not unfinished, and then runs nothing.
+
+Or finish it by hand, and record that with `adopt`, which runs nothing:
+
+```bash
+./build/app_migrations adopt 0003_index_user_phone --database "host=localhost dbname=app"
+```
 
 ### See what a database has
 
@@ -229,9 +262,10 @@ Both only read, so they work for a role that cannot change anything, and they do
 | --- | --- | --- | --- |
 | Nothing is pending | 0 | 0 | 0 |
 | Some migrations are pending | 0 | 1 | 0 if all of them succeed |
-| A migration is unfinished, or the history does not match the files | 1 | 1 | 1, and runs nothing |
+| A migration is unfinished | 1 | 1 | 1, and runs nothing, except with `--retry` |
+| The history does not match the files | 1 | 1 | 1, and runs nothing |
 
-A migration is unfinished if it started and Atlas does not know that it finished. If another session is running migrations at that moment, `plan` and `status` say that it may still be running.
+If a migration is [unfinished](#finish-an-unfinished-migration) and another session is running migrations at that moment, `plan` and `status` say that it may still be running.
 
 ### Start with a database that already has the tables
 
@@ -242,15 +276,6 @@ A migration is unfinished if it started and Atlas does not know that it finished
 ```
 
 This records that migration and every pending one before it as applied, and runs none of them. From then on, `apply` runs only those that come after. `adopt` does not compare the tables with the migrations, so first make sure that the database has all that they do. If you adopt one too many, `apply` never runs it. For a migration that is already applied, `adopt` changes nothing.
-
-`apply` cannot run a file with `-- atlas: no-transaction` yet, for example one with `CREATE INDEX CONCURRENTLY`: while one is pending, it runs nothing. Until it can, run that file with `psql`, and then record it with `adopt`:
-
-```bash
-psql -v ON_ERROR_STOP=1 -d app -f migrations/0003_index_user_phone/up.sql
-./build/app_migrations adopt 0003_index_user_phone --database "host=localhost dbname=app"
-```
-
-If other migrations are pending before it, run those with `psql` first, in order. Add `-1` for each of them, so that the file runs in one transaction and changes nothing if it fails.
 
 ## Configure the runtime
 

@@ -150,12 +150,14 @@ struct text_pair {
     std::optional<std::string> database;
     std::optional<std::string> directory;
     std::optional<std::string> lock_timeout;
+    std::optional<std::string> retry;
     std::optional<std::string> migration;
     while (!rest.empty()) {
         const auto &option = rest.front();
         auto *const value = option == "--database"                                     ? &database
                             : option == "--directory"                                  ? &directory
                             : option == "--lock-timeout" && selected == command::apply ? &lock_timeout
+                            : option == "--retry" && selected == command::apply        ? &retry
                                                                                        : nullptr;
         if (value == nullptr) {
             if (selected != command::adopt || option.empty() || option.starts_with('-') || migration) {
@@ -188,6 +190,7 @@ struct text_pair {
     }
     result.database.database = std::move(database).value_or("");
     result.database.directory = std::move(directory);
+    result.database.retry = std::move(retry);
     result.database.migration = std::move(migration).value_or("");
     return result;
 }

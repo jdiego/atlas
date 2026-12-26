@@ -371,6 +371,30 @@ auto connection::exec_params(std::string_view sql, text_parameters params) -> st
         PQexecParams(*handle, copied_sql->c_str(), prepared->count, nullptr, values, nullptr, nullptr, 0));
 }
 
+auto connection::prepare(std::string_view name, std::string_view sql) -> std::expected<void, error> {
+    if (impl_ == nullptr) {
+        return std::unexpected(make_handle_error("connection"));
+    }
+
+    auto handle = impl_->ensure_open();
+    if (!handle) {
+        return std::unexpected(std::move(handle.error()));
+    }
+
+    auto copied_name = copy_c_string_argument(name, "statement name");
+    if (!copied_name) {
+        return std::unexpected(std::move(copied_name.error()));
+    }
+
+    auto copied_sql = copy_c_string_argument(sql, "SQL command");
+    if (!copied_sql) {
+        return std::unexpected(std::move(copied_sql.error()));
+    }
+
+    return impl_->wrap_result(PQprepare(*handle, copied_name->c_str(), copied_sql->c_str(), 0, nullptr))
+        .transform([](const result &) {});
+}
+
 auto connection::send_query(std::string_view sql) -> std::expected<void, error> {
     if (impl_ == nullptr) {
         return std::unexpected(make_handle_error("connection"));

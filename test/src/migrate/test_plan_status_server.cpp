@@ -107,6 +107,7 @@ ut::suite<"migrate/plan and status: exit status"> migrate_plan_status_states_sui
             expect_contains(result.errors, "0002_two");
             expect_contains(result.errors, "not in the directory");
             expect_without(result.errors, "adopt");
+            expect_without(result.errors, "--retry");
         }
     };
 };
@@ -173,7 +174,7 @@ ut::suite<"migrate/plan and status: output"> migrate_plan_status_output_suite = 
         expect(eq(unfinished.output, first + "unfinished  0003_three\n" + last));
         expect_contains(unfinished.errors, "0003_three");
         expect_contains(unfinished.errors, "adopt 0003_three");
-        expect_without(unfinished.errors, "--retry");
+        expect_contains(unfinished.errors, "apply --retry 0003_three");
     };
 
     "status shows the state of a migration that is not in the directory"_test = [&] {

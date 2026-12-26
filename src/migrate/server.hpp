@@ -1,7 +1,7 @@
 #pragma once
 
 // What the commands that connect to a database do on the server, apart from the history
-// (SPEC-0011, rules 4, 5, 8, 13, 14, 17, 18 and 22).
+// (SPEC-0011, rules 4, 5, 8, 13, 14, 17 to 19 and 22).
 
 #include "atlas/pg/connection.hpp"
 #include "atlas/pg/error.hpp"
@@ -49,6 +49,9 @@ void give_lock_back(pg::connection &connection);
 // Rolls back what is open, so that nothing is left when the command ends. If it fails, the
 // connection is lost, and PostgreSQL does it.
 void roll_back(pg::connection &connection);
+
+// Lets the statements that follow run and wait for as long as they need.
+[[nodiscard]] auto turn_timeouts_off(pg::connection &connection) -> std::expected<void, pg::error>;
 
 struct section_result {
     // The first command that began or ended a transaction, such as "COMMIT". Empty when
