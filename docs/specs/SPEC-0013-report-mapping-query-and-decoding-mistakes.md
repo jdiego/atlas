@@ -54,10 +54,10 @@ A mistake in a mapping or a query does not compile where the compiler can see it
 
 ## Non-goals
 
-- **`DateStyle`, `infinity` and years outside 1 to 9999.** Waiting for a decision in [jdiego/atlas#73](https://github.com/jdiego/atlas/issues/73).
+- **`DateStyle`, `infinity` and years outside 1 to 9999.** Decided in [jdiego/atlas#73](https://github.com/jdiego/atlas/issues/73) and delivered in [jdiego/atlas#103](https://github.com/jdiego/atlas/pull/103).
 - **Checking rule 3 in `mapping_of`.** Two entities that reference each other would each need the other's mapping first.
 - **Refusing a value that no enumerator of an `enum class` has.** It is defined behaviour, and the check needs the list of enumerators.
-- **Deleting `find_column`.** Waiting for a decision in [jdiego/atlas#70](https://github.com/jdiego/atlas/issues/70).
+- **Deleting `find_column`.** Decided in [jdiego/atlas#70](https://github.com/jdiego/atlas/issues/70) and delivered in [jdiego/atlas#99](https://github.com/jdiego/atlas/pull/99).
 - **Rendering `session::insert` through the insert builder.**
 
 ## Acceptance
