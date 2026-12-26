@@ -33,9 +33,9 @@ endif()
 
 foreach(atlas_target_file IN LISTS atlas_installed_target_files)
     file(READ "${atlas_target_file}" atlas_target_contents)
-    if(atlas_target_contents MATCHES "(^|[ ;\"])(-Werror|/WX)([ ;\"]|$)")
+    if(atlas_target_contents MATCHES "(^|[ ;\"])([-/]W[A-Za-z0-9]|/w[0-9e])")
         message(FATAL_ERROR
-            "Installed Atlas target exports maintainer warnings-as-errors: "
+            "Installed Atlas target exports the warning flags of its own build: "
             "${atlas_target_file}"
         )
     endif()

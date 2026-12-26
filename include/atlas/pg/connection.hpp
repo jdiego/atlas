@@ -60,7 +60,7 @@ public:
 private:
     struct impl;
 
-    explicit connection(std::unique_ptr<impl> impl) noexcept;
+    explicit connection(std::unique_ptr<impl> state) noexcept;
 
     std::unique_ptr<impl> impl_ {};
 };

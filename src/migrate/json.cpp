@@ -101,7 +101,7 @@ private:
 
     void skip_spaces() {
         while (!rest_.empty() && std::string_view{" \t\r\n"}.contains(rest_.front())) {
-            line_ += rest_.front() == '\n' ? 1 : 0;
+            line_ += rest_.front() == '\n' ? 1U : 0U;
             rest_.remove_prefix(1);
         }
     }

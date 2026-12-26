@@ -1,7 +1,9 @@
 # from here:
 #
 # https://github.com/lefticus/cppbestpractices/blob/master/02-Use_the_Tools_Available.md Courtesy of Jason Turner
-function(set_project_warnings project_name)
+# Adds the project's warnings to target, for its own build only: a target that links to
+# it does not get them. ATLAS_WARNINGS_AS_ERRORS decides whether they are errors.
+function(set_project_warnings target)
     set(MSVC_WARNINGS
         /W4 # Baseline reasonable warnings
         /w14242 # 'identifier': conversion from 'type1' to 'type1', possible loss of data
@@ -29,7 +31,7 @@ function(set_project_warnings project_name)
         /permissive- # standards conformance mode for MSVC compiler.
     )
 
-    set(CLANG_WARNINGS
+    set(COMMON_WARNINGS
         -Wall
         -Wextra # reasonable and standard
         -Wshadow # warn the user if a variable declaration shadows one from a parent context
@@ -42,21 +44,21 @@ function(set_project_warnings project_name)
         -Wpedantic # warn if non-standard C++ is used
         -Wconversion # warn on type conversions that may lose data
         -Wsign-conversion # warn on sign conversions
-        -Wnull-dereference # warn if a null dereference is detected
         -Wdouble-promotion # warn if float is implicit promoted to double
         -Wformat=2 # warn on security issues around functions that format output (ie printf)
     )
 
-    if(${PROJECT_NAME_UPPERCASE}_WARNINGS_AS_ERRORS)
-        set(CLANG_WARNINGS ${CLANG_WARNINGS} -Werror)
-        set(MSVC_WARNINGS ${MSVC_WARNINGS} /WX)
-        if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION GREATER_EQUAL 10.0)
-            target_compile_options(${PROJECT_NAME} PRIVATE -Wdeprecated-copy-dtor -Wnewline-eof)
-        endif()
-    endif()
+    set(CLANG_WARNINGS
+        ${COMMON_WARNINGS}
+        -Wnull-dereference # warn if a null dereference is detected
+        -Wdeprecated-copy-dtor # warn if a copy is generated for a class that declares its destructor
+        -Wnewline-eof # warn if a file does not end with a newline
+    )
 
+    # Without -Wnull-dereference: in an optimized build GCC warns about code inside
+    # Boost.Asio and the standard library (SPEC-0014, rule 5).
     set(GCC_WARNINGS
-        ${CLANG_WARNINGS}
+        ${COMMON_WARNINGS}
         -Wmisleading-indentation # warn if indentation implies blocks where blocks do not exist
         -Wduplicated-cond # warn if if / else chain has duplicated conditions
         -Wduplicated-branches # warn if if / else branches have duplicated code
@@ -74,13 +76,13 @@ function(set_project_warnings project_name)
         message(AUTHOR_WARNING "No compiler warnings set for '${CMAKE_CXX_COMPILER_ID}' compiler.")
     endif()
 
-    if(${PROJECT_NAME_UPPERCASE}_BUILD_HEADERS_ONLY)
-        target_compile_options(${PROJECT_NAME} INTERFACE ${PROJECT_WARNINGS})
-    else()
-        target_compile_options(${PROJECT_NAME} PRIVATE ${PROJECT_WARNINGS})
+    if(${PROJECT_NAME_UPPERCASE}_WARNINGS_AS_ERRORS)
+        if(MSVC)
+            list(APPEND PROJECT_WARNINGS /WX)
+        else()
+            list(APPEND PROJECT_WARNINGS -Werror)
+        endif()
     endif()
 
-    if(NOT TARGET ${PROJECT_NAME})
-        message(AUTHOR_WARNING "${PROJECT_NAME} is not a target, thus no compiler warning were added.")
-    endif()
+    target_compile_options(${target} PRIVATE ${PROJECT_WARNINGS})
 endfunction()

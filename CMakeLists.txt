@@ -266,6 +266,12 @@ else()
 endif()
 include(cmake/AtlasAddMigrations.cmake)
 
+# A project that builds Atlas as a part of itself decides its own warnings.
+if(PROJECT_IS_TOP_LEVEL)
+    set_project_warnings(${PROJECT_NAME_LOWERCASE})
+    set_project_warnings(${MIGRATE_TARGET})
+endif()
+
 if(CMAKE_SKIP_INSTALL_RULES)
     add_library(
         ${PROJECT_NAME_LOWERCASE}::${PROJECT_NAME_LOWERCASE}
