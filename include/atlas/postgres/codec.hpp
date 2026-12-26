@@ -405,6 +405,14 @@ struct postgres_codec<std::chrono::system_clock::time_point> {
         using namespace std::chrono;
         // PostgreSQL timestamps store microseconds; anything coarser loses data.
         const auto microseconds_value = floor<microseconds>(input);
+        // decode_timestamp reads four-digit years only. Compare the time itself:
+        // year holds 16 bits, so a distant date would wrap into the valid range.
+        constexpr sys_days first_day{year{1} / January / day{1}};
+        constexpr sys_days end_day{year{10000} / January / day{1}};
+        if (microseconds_value < first_day || microseconds_value >= end_day) {
+            return std::unexpected(
+                pg::error{"a timestamp must be within the years 1 to 9999", pg::errc::invalid_argument});
+        }
         const auto day_point = floor<days>(microseconds_value);
         const year_month_day date{day_point};
         const hh_mm_ss time{microseconds_value - day_point};

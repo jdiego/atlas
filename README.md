@@ -683,7 +683,7 @@ The public customization point is `atlas::postgres_codec<T>`. Built-in text code
 - `std::optional<T>` and SQL `NULL`;
 - `atlas::pg_uuid`;
 - `std::vector<std::uint8_t>`;
-- `std::chrono::system_clock::time_point`;
+- `std::chrono::system_clock::time_point`, within the years 1 to 9999. Writing any other year returns `pg::errc::invalid_argument`;
 - enums through their underlying integral type.
 
 Encoding and decoding return `std::expected`; malformed data and an unexpected SQL `NULL` are reported as `pg::errc::decoding_failure` instead of throwing.
