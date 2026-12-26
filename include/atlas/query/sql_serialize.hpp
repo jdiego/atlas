@@ -296,16 +296,12 @@ template <typename AggExpr, typename... Tables>
     }
 }
 
-// ---------------------------------------------------------------------------
-// serialize_rhs<Rhs, Tables...>
-// ---------------------------------------------------------------------------
-// Serialises the right-hand side of a binary predicate.
-//   - literal<T>:              appends param to ctx, returns "$N" placeholder.
-//   - column_ref<Entity,T>:    returns "alias.col_name" (no param appended).
-// Column is the C++ type of the left-hand side, which the value must fit.
-
 namespace detail {
 
+// Appends the right-hand side of a binary predicate to sql.
+//   - literal<T>:              binds the value, and appends "$N".
+//   - column_ref<Entity,T>:    appends "alias.col_name", and binds nothing.
+// Column is the C++ type of the left-hand side, which the value must fit.
 template <typename Column, typename Rhs, typename Db>
 inline void walk_predicate_rhs(const Rhs &rhs, const Db &db, serialize_context &ctx, std::string &sql) {
     using R = std::remove_cvref_t<Rhs>;
@@ -393,18 +389,6 @@ inline void walk_predicate(const Predicate &pred, const Db &db, serialize_contex
 }
 
 } // namespace detail
-
-template <typename Rhs, typename... Tables>
-[[nodiscard]] std::string serialize_rhs(const Rhs &rhs, const storage_t<Tables...> &db, serialize_context &ctx) {
-    // Without a left-hand side there is no column type to fit, only the value's.
-    std::string sql;
-    if constexpr (is_literal<Rhs>) {
-        detail::walk_predicate_rhs<decltype(rhs.value)>(rhs, db, ctx, sql);
-    } else {
-        detail::walk_predicate_rhs<void>(rhs, db, ctx, sql);
-    }
-    return sql;
-}
 
 // ---------------------------------------------------------------------------
 // serialize_predicate<Predicate, Tables...>

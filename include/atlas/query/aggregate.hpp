@@ -211,25 +211,6 @@ template <typename Node>
 
 template <typename Entity, typename T>
 constexpr auto count(T Entity::*col) -> count_expr<column_ref<Entity, T>> {
-    /*
-     * What this function does:
-     *   Wraps a column member pointer in a count_expr, so that
-     *   atlas::select(atlas::count(&User::id)) emits "COUNT(u.id)".
-     *
-     * Key types involved:
-     *   - count_expr<ColRef>: the aggregate node (this file).
-     *   - column_ref<Entity, T>: the leaf node wrapping the member pointer.
-     *
-     * Preconditions:
-     *   - col must be a valid non-null member pointer registered in a table_t.
-     *
-     * Postconditions:
-     *   - Returned count_expr::col.ptr == col.
-     *
-     * Pitfalls:
-     *   - Do not confuse with count() (no args) which returns count_star_expr.
-     *
-     */
     return count_expr<column_ref<Entity, T>>{column_ref<Entity, T>{col}};
 }
 
@@ -238,16 +219,6 @@ constexpr auto count(T Entity::*col) -> count_expr<column_ref<Entity, T>> {
 // ---------------------------------------------------------------------------
 
 constexpr auto count() -> count_star_expr {
-    /*
-     * What this function does:
-     *   Returns a count_star_expr, serialised as "COUNT(*)".
-     *
-     * Pitfalls:
-     *   - This overload must resolve before the member-pointer overload;
-     *     it has a distinct signature (no parameters) so overload resolution
-     *     is unambiguous.
-     *
-     */
     return count_star_expr{};
 }
 
@@ -257,10 +228,6 @@ constexpr auto count() -> count_star_expr {
 
 template <typename Entity, typename T>
 constexpr auto sum(T Entity::*col) -> sum_expr<column_ref<Entity, T>> {
-    /*
-     * What this function does:
-     *   Wraps a column in a sum_expr, emitting "SUM(tbl.col)".
-     */
     static_assert(detail::numeric_column<T>, "sum() and avg() require a numeric column");
     return sum_expr<column_ref<Entity, T>>{column_ref<Entity, T>{col}};
 }
@@ -272,10 +239,6 @@ constexpr auto sum(T Entity::*col) -> sum_expr<column_ref<Entity, T>> {
 
 template <typename Entity, typename T>
 constexpr auto avg(T Entity::*col) -> avg_expr<column_ref<Entity, T>> {
-    /*
-     * What this function does:
-     *   Wraps a column in an avg_expr, emitting "AVG(tbl.col)".
-     */
     static_assert(detail::numeric_column<T>, "sum() and avg() require a numeric column");
     return avg_expr<column_ref<Entity, T>>{column_ref<Entity, T>{col}};
 }
@@ -286,10 +249,6 @@ constexpr auto avg(T Entity::*col) -> avg_expr<column_ref<Entity, T>> {
 
 template <typename Entity, typename T>
 constexpr auto min(T Entity::*col) -> min_expr<column_ref<Entity, T>> {
-    /*
-     * What this function does:
-     *   Wraps a column in a min_expr, emitting "MIN(tbl.col)".
-     */
     return min_expr<column_ref<Entity, T>>{column_ref<Entity, T>{col}};
 }
 
@@ -299,11 +258,6 @@ constexpr auto min(T Entity::*col) -> min_expr<column_ref<Entity, T>> {
 
 template <typename Entity, typename T>
 constexpr auto max(T Entity::*col) -> max_expr<column_ref<Entity, T>> {
-    /*
-     * What this function does:
-     *   Wraps a column in a max_expr, emitting "MAX(tbl.col)".
-     *
-     */
     return max_expr<column_ref<Entity, T>>{column_ref<Entity, T>{col}};
 }
 

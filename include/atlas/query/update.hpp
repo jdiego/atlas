@@ -50,29 +50,13 @@ struct update_query_impl {
     // .set(col, val)
     // -----------------------------------------------------------------------
     // V defaults to T so that .set(&Entity::member, {}) keeps working.
+    // val is a plain value, or another column of Entity. comparison.hpp says which
+    // values a column accepts; a nullable column also accepts std::nullopt and
+    // optional values. to_sql() needs at least one .set(), and to_command() returns
+    // invalid_argument when col is a generated column.
     template<typename T, typename V = T>
     auto set(T Entity::* col, V&& val) &&
     {
-        /*
-         * What this function does:
-         *   Appends a SET clause to the UPDATE, pairing the column reference
-         *   with its new value: a plain value, or another column of Entity.
-         *   comparison.hpp says which values a column accepts. A nullable
-         *   column also accepts std::nullopt and optional values.
-         *
-         * Key types involved:
-         *   - detail::set_clause: defined in insert.hpp; reused here.
-         *   - detail::tuple_append_t: grows the tuple (detail/type_utils.hpp).
-         *
-         * Preconditions:
-         *   - At least one .set() call is required before to_sql().
-         *   - col must be registered in the table for Entity, and must not be
-         *     generated: to_command() returns invalid_argument if it is.
-         *
-         * Postconditions:
-         *   - SetClauses has one additional element.
-         *
-         */
         if constexpr (std::is_member_object_pointer_v<std::remove_cvref_t<V>>) {
             return std::move(*this).set(col, atlas::col(val));
         } else {
@@ -94,25 +78,13 @@ struct update_query_impl {
     // -----------------------------------------------------------------------
     // .where(predicate)
     // -----------------------------------------------------------------------
+    // Calling it again narrows the statement: both predicates must hold. Without it,
+    // the statement updates every row.
     template<typename Predicate> 
     requires is_predicate<Predicate>
     auto where(Predicate&& pred) && -> update_query_impl<Entity, SetClauses, detail::combined_predicate_t<WherePred, Predicate>>
     {
         static_assert(!detail::names_aggregate<Predicate>(), "an aggregate cannot be used in where()");
-        /*
-         * What this function does:
-         *   Attaches a WHERE predicate to the UPDATE. Calling it again narrows
-         *   the statement: both predicates must hold.
-         *
-         * Preconditions:
-         *   - pred must satisfy is_predicate<Predicate>.
-         *
-         * Pitfalls:
-         *   - Omitting .where() produces "UPDATE … SET … " with no WHERE clause,
-         *     which updates every row.  Consider a compile-time static_assert or
-         *     runtime assertion to guard against accidental full-table updates.
-         *
-         */
         return {
             std::move(set_clauses),
             detail::combine_predicates(std::move(where_pred), std::forward<Predicate>(pred))
@@ -197,11 +169,6 @@ using update_query = update_query_impl<Entity, std::tuple<>, std::monostate>;
 template<typename Entity>
 constexpr auto update() -> update_query<Entity>
 {
-    /*
-     * What this function does:
-     *   Returns a default-constructed update_query ready for .set() and
-     *   .where() calls.
-     */
     return update_query<Entity>{};
 }
 

@@ -172,37 +172,14 @@ struct select_query_impl {
     // Stamps the FROM entity type.  Typically called immediately after
     // select() when the entity cannot be deduced from the column list alone
     // (e.g. COUNT(*), or multi-entity column lists).
+    // Call it once per query. The entity must be registered in the storage_t passed
+    // to to_sql(). Source is one of:
+    //   - .from<Entity>()                      default alias
+    //   - .from<table_instance<Entity, Tag>>() preferred when tagged
+    //   - .from<Entity, Tag>()                 the same type as the previous one
+    // Passing a table_instance and a Tag does not compile.
     template <typename Source, typename Tag = void>
     auto from() && -> with_from_t<Source, Tag> {
-        /*
-         * What this function does:
-         *   Transfers all accumulated state into a new select_query_impl that
-         *   fixes the FromEntity type to Entity.
-         *
-         * Key types involved:
-         *   - select_query_impl<..., Entity, ...>: the returned type with
-         *     FromEntity fixed.
-         *
-         * Preconditions:
-         *   - from() should only be called once per query chain.
-         *   - Entity must be registered in the storage_t passed to to_sql().
-         *
-         * Postconditions:
-         *   - The returned query's FromEntity template parameter is Entity.
-         *
-         * Pitfalls:
-         *   - Move, do not copy, all member fields to avoid expensive copies
-         *     of large tuple/optional states.
-         *
-         * Source forms accepted:
-         *   - .from<Entity>()                      (Tag=void; default alias)
-         *   - .from<Entity, Tag>()                 (legacy two-arg form)
-         *   - .from<table_instance<Entity, Tag>>() (preferred when tagged)
-         *   The two-arg form and the table_instance form produce the same
-         *   internal type. Mixing both — e.g. .from<table_instance<E,T1>, T2>()
-         *   — is rejected at compile time by detail::qualify_source.
-         *
-         */
         return {std::move(selected),
                 std::move(where_pred),
                 std::move(order_cols),
@@ -216,15 +193,10 @@ struct select_query_impl {
     // -----------------------------------------------------------------------
     // .where(predicate)
     // -----------------------------------------------------------------------
+    // Calling it again narrows the query: both predicates must hold.
     template <typename Predicate>
         requires is_predicate<Predicate>
     auto where(Predicate &&pred) && -> with_where_t<Predicate> {
-        /*
-         * What this function does:
-         *   Attaches a WHERE predicate to the query. Calling it again narrows
-         *   the query: both predicates must hold.
-         *
-         */
         static_assert(!detail::names_aggregate<Predicate>(), "an aggregate cannot be used in where()");
         return {std::move(selected),
                 detail::combine_predicates(std::move(where_pred), std::forward<Predicate>(pred)),
@@ -239,26 +211,9 @@ struct select_query_impl {
     // -----------------------------------------------------------------------
     // .order_by(member_ptr, ascending = true)
     // -----------------------------------------------------------------------
+    // Calling it again adds a column. The columns keep the order of the calls.
     template <typename Entity, typename T>
     auto order_by(T Entity::*col, bool ascending = true) && -> with_order_by_t<Entity, T> {
-        /*
-         *
-         * What this function does:
-         *   Appends an ORDER BY clause.  Multiple calls chain additional
-         *   columns; they are serialised in call order.
-         *
-         * Key types involved:
-         *   - detail::order_by_clause<Entity, T>: pairs the member pointer
-         *     with the ascending flag.
-         *   - with_order_by_t<Entity, T>: the returned query state.
-         *
-         * Preconditions:
-         *   - col must be a valid member pointer registered in a table_t for Entity.
-         *
-         * Postconditions:
-         *   - The returned query has one more element in its OrderBy.
-         *
-         */
         return std::move(*this).append_order(detail::order_by_clause<Entity, T>{col, ascending});
     }
 
@@ -335,17 +290,8 @@ struct select_query_impl {
     // -----------------------------------------------------------------------
     // .limit(n)
     // -----------------------------------------------------------------------
+    // n is not checked: 0 is valid, and returns no row.
     auto limit(std::size_t n) && -> self_t {
-        /*
-         * What this function does:
-         *   Sets the LIMIT clause.  The return type is the same specialisation
-         *   so the limit can be chained freely before or after other methods.
-         *
-         * Preconditions:
-         *   - n > 0 is not enforced at compile time; the developer may add a
-         *     runtime assertion.
-         *
-         */
         limit_n = n;
         return std::move(*this);
     }
@@ -354,11 +300,6 @@ struct select_query_impl {
     // .offset(n)
     // -----------------------------------------------------------------------
     auto offset(std::size_t n) && -> self_t {
-        /*
-         * What this function does:
-         *   Sets the OFFSET clause.
-         *
-         */
         offset_n = n;
         return std::move(*this);
     }
@@ -366,30 +307,11 @@ struct select_query_impl {
     // -----------------------------------------------------------------------
     // .inner_join<RhsSource>(on_predicate)
     // -----------------------------------------------------------------------
+    // RhsSource takes the same forms as in .from(), and its entity must be registered
+    // in the storage_t passed to to_sql(). The predicate typically compares two
+    // columns.
     template <typename RhsSource, typename RhsTag = void, typename OnPredicate>
     auto inner_join(OnPredicate &&on) && -> inner_join_result_t<RhsSource, OnPredicate, RhsTag> {
-        /*
-         * What this function does:
-         *   Appends an INNER JOIN clause for RhsEntity with the given ON
-         *   predicate.
-         *
-         * Key types involved:
-         *   - join_clause<RhsEntity, OnPredicate, join_kind::inner>: the JOIN
-         *     descriptor (join.hpp).
-         *   - inner_join_result_t<...>: the returned query state.
-         *
-         * Preconditions:
-         *   - RhsEntity must be registered in the storage_t passed to to_sql().
-         *   - on must be a valid predicate (typically an eq_expr comparing two
-         *     column_refs).
-         *
-         * Source forms accepted (same rules as .from()):
-         *   - .inner_join<Entity>(on)
-         *   - .inner_join<Entity, Tag>(on)
-         *   - .inner_join<table_instance<Entity, Tag>>(on)
-         *   Mixing table_instance with a separate Tag is a compile error.
-         *
-         */
         static_assert(!detail::names_aggregate<OnPredicate>(), "an aggregate cannot be used in an ON predicate");
         using JoinSource = detail::qualify_source_t<RhsSource, RhsTag>;
         using JoinT = join_clause<JoinSource, std::remove_cvref_t<OnPredicate>, join_kind::inner>;
@@ -407,25 +329,9 @@ struct select_query_impl {
     // -----------------------------------------------------------------------
     // .left_join<RhsSource>(on_predicate)
     // -----------------------------------------------------------------------
+    // Takes the same sources and predicate as .inner_join().
     template <typename RhsSource, typename RhsTag = void, typename OnPredicate>
     auto left_join(OnPredicate &&on) && -> left_join_result_t<RhsSource, OnPredicate, RhsTag> {
-        /*
-         * What this function does:
-         *   Appends a LEFT JOIN clause for RhsEntity with the given ON
-         *   predicate.
-         *
-         * Key types involved:
-         *   - join_clause<RhsEntity, OnPredicate, join_kind::left>: the JOIN
-         *     descriptor (join.hpp).
-         *   - left_join_result_t<...>: the returned query state.
-         *
-         * Preconditions:
-         *   - RhsEntity must be registered in the storage_t passed to to_sql().
-         *   - on must be a valid predicate (typically an eq_expr comparing two
-         *     column_refs).
-         *
-         * Source forms accepted: see .inner_join() above.
-         */
         static_assert(!detail::names_aggregate<OnPredicate>(), "an aggregate cannot be used in an ON predicate");
         using JoinSource = detail::qualify_source_t<RhsSource, RhsTag>;
         using JoinT = join_clause<JoinSource, std::remove_cvref_t<OnPredicate>, join_kind::left>;
@@ -661,31 +567,9 @@ using select_query =
 template <typename T>
 using select_expr_t = decltype(detail::normalize_select_col(std::declval<T>()));
 
+// Each argument is a member pointer, a col(...), an aggregate or an all<...>().
 template <typename... Args>
 constexpr auto select(Args &&...args) -> select_query<select_expr_t<Args &&>...> {
-    /*
-     * What this function does:
-     *   Creates an empty select_query with the given select expressions.
-     *   Raw member pointers are wrapped in column_ref via
-     *   detail::normalize_select_col; aggregate nodes and all_columns_t<...>
-     *   markers pass through unchanged.
-     *
-     * Key types involved:
-     *   - detail::normalize_select_col: adapter that handles raw member
-     *     pointers, aggregate/column_ref types, and all_columns_t<...>
-     *     markers uniformly.
-     *
-     * Preconditions:
-     *   - At least one argument must be provided.
-     *   - Each argument must be either a member pointer, an is_aggregate
-     *     type, an is_column_ref type, or an all_columns_t<...> marker.
-     *
-     * Postconditions:
-     *   - Returned select_query carries all provided select expressions.
-     *
-     * Pitfalls:
-     *   - Do not call normalize_select_col twice; compute the tuple in one pass.
-     */
     static_assert(sizeof...(Args) > 0, "atlas::select() requires at least one column or aggregate");
 
     return {std::make_tuple(detail::normalize_select_col(std::forward<Args>(args))...),
@@ -702,20 +586,16 @@ constexpr auto select(Args &&...args) -> select_query<select_expr_t<Args &&>...>
 // Factory: atlas::all<Entity>()
 // ---------------------------------------------------------------------------
 
+// Every column of Source, as one of several SELECT expressions:
+//
+//   atlas::select(atlas::all<User>(), &Post::title)
+//       .from<User>()
+//       .inner_join<Post>(...)
+//
+// For the columns of one entity alone, prefer select_all<Entity>(), which also
+// sets the FROM clause.
 template <typename Source, typename Tag = void>
 constexpr auto all() -> all_columns_t<detail::qualify_source_t<Source, Tag>> {
-    /*
-     * What this function does:
-     *   Returns the all_columns_t marker so it can be passed to select() as
-     *   one of several SELECT expressions, e.g.:
-     *
-     *     atlas::select(atlas::all<User>(), &Post::title)
-     *         .from<User>()
-     *         .inner_join<Post>(...)
-     *
-     *   For a plain "SELECT * FROM Entity" prefer atlas::select_all<Entity>(),
-     *   which also stamps the FROM clause for you.
-     */
     return {};
 }
 
@@ -723,32 +603,16 @@ constexpr auto all() -> all_columns_t<detail::qualify_source_t<Source, Tag>> {
 // Factory: atlas::select_all<Entity>()
 // ---------------------------------------------------------------------------
 
+// Selects every column of one entity and sets the FROM clause. The entity must be
+// registered in the storage_t passed to to_sql().
+//
+// The columns are listed by name, not as '*', so that their order is always the
+// declaration order.
+//
+// Calling .from<Other>() afterwards replaces the FROM entity, so Entity then has
+// to be joined or the query does not compile.
 template <typename Source, typename Tag = void>
 constexpr auto select_all() {
-    /*
-     * What this function does:
-     *   Builds a "SELECT * FROM Entity" query in one step. The all_columns_t
-     *   marker is expanded during SQL serialization into Entity's full column
-     *   list (in table declaration order), and the FromEntity template
-     *   parameter is pre-stamped so calling .from<Entity>() is unnecessary.
-     *
-     *   Further chaining (.where, .order_by, .limit, .offset, .inner_join,
-     *   .left_join) is supported and behaves exactly as on a query produced
-     *   by atlas::select(...).from<Entity>().
-     *
-     * Preconditions:
-     *   - Entity must be registered in the storage_t passed to to_sql().
-     *
-     * Postconditions:
-     *   - to_sql(db) expands the marker into the mapped column list and
-     *     emits "FROM <table> <alias>".
-     *
-     * Pitfalls:
-     *   - Not emitted as a raw SQL '*'. Explicit column expansion keeps
-     *     serialization type-aware and preserves deterministic column order.
-     *   - Calling .from<Other>() afterwards replaces the FROM entity, so
-     *     Entity then has to be joined or the query does not compile.
-     */
     using SourceT = detail::qualify_source_t<Source, Tag>;
     using Entity = detail::source_entity_t<SourceT>;
     using SourceTag = detail::source_tag_t<SourceT>;

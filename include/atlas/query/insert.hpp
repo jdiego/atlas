@@ -187,12 +187,6 @@ using insert_query = insert_query_impl<Entity, std::tuple<>>;
 template<typename Entity>
 constexpr auto insert() -> insert_query<Entity>
 {
-    /*
-     * What this function does:
-     *   Returns a default-constructed insert_query ready for .value() or
-     *   .set() calls.
-     *
-     */
     return insert_query<Entity>{};
 }
 

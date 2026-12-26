@@ -88,10 +88,6 @@ private:
 template<typename Entity>
 constexpr auto remove() -> remove_query<Entity>
 {
-    /*
-     * What this function does:
-     *   Returns a default-constructed remove_query with no WHERE predicate.
-     */
     return remove_query<Entity>{};
 }
 
