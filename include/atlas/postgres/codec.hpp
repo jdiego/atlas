@@ -447,9 +447,26 @@ struct postgres_codec<std::chrono::system_clock::time_point> {
     }
 };
 
+namespace detail {
+
+// Whether the declaration of an enum gives its underlying type, as in
+// `enum class status` or `enum status : int`. Only such an enum can be
+// initialized from an integer in braces.
+template <typename Enum>
+concept has_fixed_underlying_type = requires { Enum{std::underlying_type_t<Enum>{}}; };
+
+} // namespace detail
+
+// Without a fixed underlying type, the compiler chooses the integer, and reading
+// a value that no enumerator needs is undefined behaviour. The check is here, and
+// not in a constraint, so that every use of such an enum gives this message.
 template<typename T>
     requires std::is_enum_v<T>
 struct postgres_codec<T> {
+    static_assert(detail::has_fixed_underlying_type<T>,
+                  "declare the underlying type of the enum, as in `enum status : int`, or specialize postgres_codec "
+                  "for it");
+
     using underlying_type = std::underlying_type_t<T>;
 
     [[nodiscard]] static auto encode(T input) -> std::expected<std::optional<std::string>, pg::error> {

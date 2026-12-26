@@ -11,7 +11,8 @@
 // including those that mapping_of() finds at compile time and make_storage() does
 // not. It refuses to compile only what create_schema_sql() does: a generated()
 // column that cannot be an identity, a foreign key to an entity that is not in the
-// storage, and an enum with its own postgres_codec but not its own pg_type.
+// storage, an enum with its own postgres_codec but not its own pg_type, and an enum
+// with neither a fixed underlying type nor its own postgres_codec.
 //
 // Column types get the name that PostgreSQL reports, so a pg_type can say FLOAT8
 // for `double precision`. This works for the common types. Atlas cannot ask

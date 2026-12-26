@@ -71,8 +71,9 @@ atlas_add_migrations(app_migrations
 
    What `create_schema_sql()` refuses to compile, `describe()` refuses to compile too:
    `generated()` without a default on a column that is not a 16, 32 or 64-bit integer, a
-   foreign key to an entity that is not in the storage, and an enum with its own
-   `postgres_codec` but not its own `pg_type`.
+   foreign key to an entity that is not in the storage, an enum with its own
+   `postgres_codec` but not its own `pg_type`, and an enum with neither a fixed underlying
+   type nor its own `postgres_codec`.
 7. `unique()` on a primary key is left out, as PostgreSQL does.
 8. A type written in one of these ways is stored under the name that PostgreSQL reports.
    Letter case, repeated spaces and spaces around parentheses, commas and brackets do not

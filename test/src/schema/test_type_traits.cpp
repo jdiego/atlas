@@ -21,11 +21,13 @@ enum class Unsigned16 : std::uint16_t {};
 enum class Unsigned32 : std::uint32_t {};
 enum class Unsigned64 : std::uint64_t {};
 enum class Plain {};
+enum Unscoped32 : unsigned int {};
 static_assert(atlas::pg_type<Signed16>::sql_name == "SMALLINT");
 static_assert(atlas::pg_type<Unsigned8>::sql_name == "SMALLINT");
 static_assert(atlas::pg_type<Unsigned16>::sql_name == "INTEGER");
 static_assert(atlas::pg_type<Unsigned32>::sql_name == "BIGINT");
 static_assert(atlas::pg_type<Plain>::sql_name == "INTEGER");
+static_assert(atlas::pg_type<Unscoped32>::sql_name == "BIGINT");
 static_assert(!atlas::pg_mappable<Unsigned64>);
 
 static_assert(atlas::pg_type<int32_t>::sql_name == "INTEGER");
