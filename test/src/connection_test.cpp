@@ -90,6 +90,13 @@ ut::suite<"connection/unit/null_handle_errors"> null_handle_suite = [] {
         expect(r.error().code == errc::invalid_state);
     };
 
+    "prepare on null handle returns invalid_state"_test = [] {
+        connection conn{};
+        auto r = conn.prepare("", "SELECT 1");
+        expect(!r);
+        expect(r.error().code == errc::invalid_state);
+    };
+
     "send_query on null handle returns invalid_state"_test = [] {
         connection conn{};
         auto r = conn.send_query("SELECT 1");
@@ -306,6 +313,34 @@ ut::suite<"connection/integration/exec"> exec_suite = [] {
         expect(affected("UPDATE counted SET n = 0 WHERE n > 1") == 2_ull);
         expect(affected("DELETE FROM counted WHERE n = 9") == 0_ull);
         expect(atlas::pg::result{}.affected_rows() == 0_ull);
+    };
+
+    "prepare parses one statement without running it"_test = [] {
+        auto ci = test_conninfo();
+        if (!ci) return;
+
+        auto conn = connection::connect(*ci);
+        expect(conn.has_value() >> fatal);
+        expect(conn->prepare("", "CREATE TEMPORARY TABLE prepared (n int)").has_value());
+        expect(!conn->exec("SELECT * FROM prepared").has_value());
+        // PostgreSQL refuses this one inside a transaction, and it still parses it.
+        expect(conn->prepare("", "CREATE INDEX CONCURRENTLY ON prepared (n)").has_value());
+
+        for (const auto sql : {"SELECT 1; SELECT 2", "SELECT 1 oops oops"}) {
+            const auto refused = conn->prepare("", sql);
+            expect(!refused.has_value() >> fatal) << sql;
+            expect(refused.error().sqlstate == "42601") << sql;
+        }
+        expect(conn->prepare("named", "SELECT 7").has_value());
+        const auto executed = conn->exec("EXECUTE named");
+        expect(executed.has_value() >> fatal);
+        expect(executed->get(0, 0)->value() == "7"sv);
+
+        for (const auto &[name, sql] : {std::pair{"a\0b"sv, "SELECT 1"sv}, std::pair{""sv, "SELECT\0 1"sv}}) {
+            const auto refused = conn->prepare(name, sql);
+            expect(!refused.has_value() >> fatal);
+            expect(refused.error().code == errc::invalid_argument);
+        }
     };
 
     "exec SELECT 1 returns one row with correct value"_test = [] {

@@ -5,13 +5,9 @@
 #include "history_table.hpp"
 #include "migration_state.hpp"
 #include "server.hpp"
-#include "text.hpp"
 
-#include <algorithm>
-#include <cstddef>
 #include <expected>
 #include <filesystem>
-#include <format>
 #include <ostream>
 #include <span>
 #include <string>
@@ -20,15 +16,6 @@
 namespace atlas::migrate::detail {
 
 namespace {
-
-// The name can be a connection string in the wrong place, which can have a password.
-[[nodiscard]] auto not_in_directory(const std::string &name, const std::filesystem::path &directory,
-                                    const stored_migration &example) -> std::unexpected<pg::error> {
-    return refused(std::format("{} is not in the directory {}. adopt needs the full name of a folder there, such as "
-                               "{}.",
-                               is_migration_name(name) ? printable(name) : "The given migration",
-                               printable(directory.string()), example.folder));
-}
 
 // Records all of them, or none.
 [[nodiscard]] auto record(pg::connection &connection, std::span<const stored_migration> migrations)
@@ -54,11 +41,11 @@ auto adopt(const database_options &options, const std::filesystem::path &directo
         return std::unexpected(read.error());
     }
     const std::span<const stored_migration> files{*read};
-    const auto named = std::ranges::find(files, options.migration, &stored_migration::folder);
-    if (named == files.end()) {
-        return not_in_directory(options.migration, directory, files.back());
+    const auto named = find_migration(files, options.migration, directory, "adopt");
+    if (!named) {
+        return std::unexpected(named.error());
     }
-    const auto index = static_cast<std::size_t>(named - files.begin());
+    const auto index = *named;
 
     auto connection = open_connection(options.database);
     if (!connection) {
@@ -82,7 +69,7 @@ auto adopt(const database_options &options, const std::filesystem::path &directo
     output << describe_later(files, rows);
     const bool is_recorded = index < rows.size();
     if (is_recorded && rows[index].is_finished) {
-        output << named->folder << " is already applied, so nothing was changed.\n";
+        output << files[index].folder << " is already applied, so nothing was changed.\n";
         return {};
     }
     if (!is_recorded) {

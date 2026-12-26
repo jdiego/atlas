@@ -52,7 +52,12 @@ struct recorded_history {
 [[nodiscard]] auto record_migration(pg::connection &connection, const stored_migration &migration, bool is_finished)
     -> std::expected<void, pg::error>;
 
-// The same for a migration that Atlas did not run. If it has a row, that one changes.
+// Changes the row of an unfinished migration: it gets the checksum of the file as it is
+// now, and the time if it finished. It is an error if there is no such row.
+[[nodiscard]] auto update_migration(pg::connection &connection, const stored_migration &migration, bool is_finished)
+    -> std::expected<void, pg::error>;
+
+// Records a migration that Atlas did not run. If it has a row, that one changes.
 [[nodiscard]] auto record_adopted(pg::connection &connection, const stored_migration &migration)
     -> std::expected<void, pg::error>;
 

@@ -38,7 +38,8 @@ ut::suite<"migrate/apply: command line"> migrate_apply_command_line_suite = [] {
         for (const words &options : std::vector<words>{
                  {"more"},
                  {"--empty"},
-                 {"--retry", "0001_initial"},
+                 {"--retry"},
+                 {"--retry", "0001_initial", "--retry", "0001_initial"},
                  {"--database"},
                  {"--directory"},
                  {"--lock-timeout"},
@@ -55,6 +56,7 @@ ut::suite<"migrate/apply: command line"> migrate_apply_command_line_suite = [] {
             const auto result = run_apply(directory, options);
             expect_status(result, 2);
             expect(result.errors.contains("--lock-timeout <seconds>")) << result.errors;
+            expect(result.errors.contains("--retry <migration>")) << result.errors;
             expect(result.output.empty()) << result.output;
         }
     };
@@ -68,6 +70,7 @@ ut::suite<"migrate/apply: command line"> migrate_apply_command_line_suite = [] {
                  {"apply", "--database=" + uri},
                  {"apply", "-d" + uri},
                  {"apply", "--lock-timeout", uri},
+                 {"apply", "--retry=" + uri},
                  {"apply", "--database", uri, uri},
                  {uri},
              }) {
@@ -114,6 +117,30 @@ ut::suite<"migrate/apply: files"> migrate_apply_files_suite = [] {
         const auto result = run_apply(directory, {"--directory", other.path().string(), "--database", no_server});
         expect_status(result, 1);
         expect(result.errors.contains(other.path().string())) << result.errors;
+    };
+
+    "--retry needs a migration that is in the directory"_test = [] {
+        migrations_directory directory;
+        directory.add("initial", "SELECT 1;\n");
+        directory.add("more", "SELECT 1;\n");
+        for (const std::string name : {"0003_later", "0002", "2", "more", "0002_mor"}) {
+            const auto result = run_apply(directory, {"--retry", name, "--database", no_server});
+            expect_status(result, 1);
+            expect(result.errors.contains("\"" + name + "\"")) << result.errors;
+            // An example of what it takes.
+            expect(result.errors.contains("0002_more")) << result.errors;
+            expect(!result.errors.contains("connecting")) << result.errors;
+            expect(result.output.empty()) << result.output;
+        }
+        for (const std::string name : {"", "postgresql://ana:hunter2@localhost/app"}) {
+            const auto result = run_apply(directory, {"--retry", name, "--database", no_server});
+            expect_status(result, 1);
+            expect(result.errors.contains("--retry")) << result.errors;
+            expect(!result.errors.contains("hunter2")) << result.errors;
+        }
+        const auto found = run_apply(directory, {"--retry", "0001_initial", "--database", no_server});
+        expect_status(found, 1);
+        expect(found.errors.contains("connecting to the database")) << found.errors;
     };
 
     "the mapping does not matter"_test = [] {

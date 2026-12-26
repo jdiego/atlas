@@ -1,6 +1,6 @@
 # SPEC-0011 — Run PostgreSQL Migrations
 
-**Status:** In delivery
+**Status:** Delivered
 **Date:** 2026-12-25
 **Areas:** data-mapper, migrations
 **Components:** include/atlas/migrate, src/migrate, include/atlas/pg, src/pg

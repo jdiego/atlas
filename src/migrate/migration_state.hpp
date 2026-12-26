@@ -1,13 +1,14 @@
 #pragma once
 
 // What a database has compared with the directory, and how the commands that connect to
-// a database say it (SPEC-0011, rules 3, 9 to 12 and 20).
+// a database say it (SPEC-0011, rules 1, 3, 9 to 12 and 20).
 
 #include "atlas/pg/connection.hpp"
 #include "atlas/pg/error.hpp"
 #include "history.hpp"
 #include "history_table.hpp"
 
+#include <cstddef>
 #include <expected>
 #include <filesystem>
 #include <optional>
@@ -24,6 +25,12 @@ namespace atlas::migrate::detail {
 // path may be wrong.
 [[nodiscard]] auto read_migrations(const std::filesystem::path &directory)
     -> std::expected<std::vector<stored_migration>, pg::error>;
+
+// Where the migration that a person named is in `files`, which are not empty. `who` is
+// what needs it, such as "adopt", for the error.
+[[nodiscard]] auto find_migration(std::span<const stored_migration> files, const std::string &name,
+                                  const std::filesystem::path &directory, std::string_view who)
+    -> std::expected<std::size_t, pg::error>;
 
 // Reads the history and checks that it matches the files.
 [[nodiscard]] auto read_matching_history(pg::connection &connection, std::span<const stored_migration> files,
@@ -44,7 +51,8 @@ namespace atlas::migrate::detail {
 [[nodiscard]] auto describe_unfinished(std::span<const stored_migration> files, std::span<const history_row> rows,
                                        bool may_be_running = false) -> std::optional<std::string>;
 
-// What a person can do about an unfinished migration that is in the directory.
+// What a person can do about an unfinished migration that is in the directory, and why
+// Atlas cannot do it.
 [[nodiscard]] auto way_out(std::string_view folder) -> std::string;
 
 } // namespace atlas::migrate::detail

@@ -23,6 +23,7 @@ struct database_options {
     std::string database{};
     std::optional<std::string> directory{};
     std::uint32_t lock_timeout_seconds{10}; // for apply
+    std::optional<std::string> retry{};     // the unfinished migration that apply runs again
     std::string migration{};                // for adopt
 };
 
@@ -65,6 +66,8 @@ options of apply, plan, status and adopt:
 options of apply:
   --lock-timeout <seconds>  how long a statement waits for a lock on a table; 0 waits
                             forever, and without this option it is 10
+  --retry <migration>       run an unfinished migration again, after you removed what it left,
+                            and then the pending ones after it
 )";
 
 [[nodiscard]] auto parse_command_line(std::span<const std::string> arguments) -> std::expected<command_line, pg::error>;

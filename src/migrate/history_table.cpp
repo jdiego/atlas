@@ -65,6 +65,10 @@ constexpr std::string_view record_sql =
     "INSERT INTO public.atlas_migrations (number, name, checksum, adopted, applied_at) "
     "VALUES ($1, $2, $3, false, CASE WHEN $4::boolean THEN pg_catalog.clock_timestamp() END)";
 
+constexpr std::string_view update_sql = "UPDATE public.atlas_migrations SET checksum = $2, adopted = false, "
+                                        "applied_at = CASE WHEN $3::boolean THEN pg_catalog.clock_timestamp() END "
+                                        "WHERE number = $1 AND applied_at IS NULL";
+
 constexpr std::string_view record_adopted_sql =
     "INSERT INTO public.atlas_migrations (number, name, checksum, adopted, applied_at) "
     "VALUES ($1, $2, $3, true, pg_catalog.clock_timestamp()) "
@@ -204,6 +208,21 @@ auto record_migration(pg::connection &connection, const stored_migration &migrat
     const std::array<pg::text_param, 4> parameters{number, migration.folder, checksum, is_finished ? "t" : "f"};
     if (const auto recorded = connection.exec_params(record_sql, parameters); !recorded) {
         return error_in_record(migration, recorded.error());
+    }
+    return {};
+}
+
+auto update_migration(pg::connection &connection, const stored_migration &migration, bool is_finished)
+    -> std::expected<void, pg::error> {
+    const auto number = std::to_string(migration.number);
+    const auto checksum = checksum_of(migration.up_sql);
+    const std::array<pg::text_param, 3> parameters{number, checksum, is_finished ? "t" : "f"};
+    const auto updated = connection.exec_params(update_sql, parameters);
+    if (!updated) {
+        return error_in_record(migration, updated.error());
+    }
+    if (updated->affected_rows() != 1) {
+        return error_in_record(migration, {"the history no longer has it as unfinished.", pg::errc::invalid_state});
     }
     return {};
 }

@@ -213,7 +213,7 @@ ut::suite<"migrate/adopt: rule 24"> migrate_adopt_states_suite = [] {
         expect_contains(result.errors, "0001_one");
         expect_contains(result.errors, "unfinished");
         expect_contains(result.errors, "adopt 0001_one");
-        expect_without(result.errors, "--retry");
+        expect_contains(result.errors, "apply --retry 0001_one");
         expect_without(result.output, "Adopted");
         expect(eq(database.run("TABLE public.atlas_migrations"), rows));
     };

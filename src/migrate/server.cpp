@@ -31,6 +31,11 @@ SELECT EXISTS (
     WHERE d.datname = pg_catalog.current_database() AND l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
       AND ((l.classid::bigint << 32) | l.objid::bigint) = 418565087603))";
 
+// PostgreSQL has transaction_timeout since version 17, so this sets those that it has.
+constexpr std::string_view turn_timeouts_off_sql = R"(
+SELECT pg_catalog.set_config(name, '0', false) FROM pg_catalog.pg_settings
+WHERE name IN ('lock_timeout', 'statement_timeout', 'transaction_timeout'))";
+
 // The tag is what tells: ROLLBACK TO SAVEPOINT has the tag ROLLBACK, and END has COMMIT.
 [[nodiscard]] auto controls_transaction(std::string_view command_tag) -> bool {
     constexpr std::array<std::string_view, 5> tags{"BEGIN", "START TRANSACTION", "COMMIT", "ROLLBACK",
@@ -141,6 +146,13 @@ void roll_back(pg::connection &connection) {
     if (connection.in_transaction()) {
         [[maybe_unused]] const auto ended = connection.exec("ROLLBACK");
     }
+}
+
+auto turn_timeouts_off(pg::connection &connection) -> std::expected<void, pg::error> {
+    if (const auto set = connection.exec(turn_timeouts_off_sql); !set) {
+        return error_while("turning the timeouts off", set.error());
+    }
+    return {};
 }
 
 auto run_section(pg::connection &connection, std::string_view sql) -> section_result {
