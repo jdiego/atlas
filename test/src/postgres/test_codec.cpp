@@ -114,6 +114,48 @@ ut::suite<"postgres/codec"> codec_suite = [] {
         }
     };
 
+    "a timestamp is read with every form of offset"_test = [] {
+        using namespace std::chrono;
+        const auto local = sys_days{year{1900} / January / day{1}};
+        const std::pair<std::string_view, sys_time<microseconds>> cases[] = {
+            {"1900-01-01 00:00:00", local},
+            {"1900-01-01T00:00:00Z", local},
+            {"1900-01-01 00:00:00+00", local},
+            {"1900-01-01 00:00:00-03", local + 3h},
+            {"1900-01-01 00:00:00+05:30", local - 5h - 30min},
+            {"1900-01-01 00:00:00-03:06:28", local + 3h + 6min + 28s},
+            {"1900-01-01 00:00:00.5+00:19:32", local - 19min - 32s + 500ms},
+            {"1900-01-01 00:00:00.123456789-03:59:59", local + 3h + 59min + 59s + 123456us},
+        };
+
+        for (const auto &[text, expected] : cases) {
+            const auto decoded = atlas::decode_value<system_clock::time_point>(text);
+            expect(decoded.has_value() >> fatal) << text;
+            expect(floor<microseconds>(*decoded) == expected) << text;
+        }
+    };
+
+    "a timestamp with a malformed offset is a decoding error"_test = [] {
+        for (const std::string_view offset : {"-03:60", "-03:06:60", "-03:99:00", "-03:06:", "-03:06:2", "-03:06:28:00",
+                                              "-03:06:-8", "-03:-6", "+-3", "-03:06:28.5", "-03:06:28Z", "-24:00:00"}) {
+            const auto text = "1900-01-01 00:00:00" + std::string{offset};
+            const auto decoded = atlas::decode_value<std::chrono::system_clock::time_point>(text);
+            expect(!decoded.has_value() >> fatal) << text;
+            expect(decoded.error().code == atlas::pg::errc::decoding_failure) << text;
+        }
+    };
+
+    "a timestamp whose numbers are not all digits is a decoding error"_test = [] {
+        for (const std::string_view text :
+             {"-024-01-01 05:00:00+00", "2024--1-01 05:00:00+00", "2024-01--1 05:00:00+00", "2024-01-01 -5:00:00+00",
+              "2024-01-01 05:-1:00+00", "2024-01-01 05:00:-1+00", "2024-01-01 05:00:00.", "2024-01-01 05:00:00.+00",
+              "2024-01-01 05:00:00.Z", "2024-01-01 05:00:00.-5+00"}) {
+            const auto decoded = atlas::decode_value<std::chrono::system_clock::time_point>(text);
+            expect(!decoded.has_value() >> fatal) << text;
+            expect(decoded.error().code == atlas::pg::errc::decoding_failure) << text;
+        }
+    };
+
     "floating-point values round trip exactly, including the special ones"_test = [] {
         using limits = std::numeric_limits<double>;
         for (const double original : {0.1, -1.5, 1e300, limits::max(), limits::denorm_min(), limits::infinity(),

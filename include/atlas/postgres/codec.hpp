@@ -71,17 +71,18 @@ template<typename T>
 [[nodiscard]] auto parse_float(std::string_view text) -> std::optional<float>;
 [[nodiscard]] auto parse_double(std::string_view text) -> std::optional<double>;
 
-[[nodiscard]] inline auto parse_decimal(std::string_view text, std::size_t offset, std::size_t count)
+// Reads exactly `count` digits. std::from_chars would also accept a minus sign.
+[[nodiscard]] inline auto parse_digits(std::string_view text, std::size_t offset, std::size_t count)
     -> std::optional<int> {
     if (offset + count > text.size()) {
         return std::nullopt;
     }
-    int parsed{};
-    const auto first = text.data() + offset;
-    const auto last = first + count;
-    const auto result = std::from_chars(first, last, parsed);
-    if (result.ec != std::errc{} || result.ptr != last) {
-        return std::nullopt;
+    int parsed = 0;
+    for (const char digit : text.substr(offset, count)) {
+        if (digit < '0' || digit > '9') {
+            return std::nullopt;
+        }
+        parsed = parsed * 10 + (digit - '0');
     }
     return parsed;
 }
@@ -93,12 +94,12 @@ template<typename T>
         return std::unexpected(decoding_error("invalid PostgreSQL timestamp: " + std::string{text}));
     }
 
-    const auto year_value = parse_decimal(text, 0, 4);
-    const auto month_value = parse_decimal(text, 5, 2);
-    const auto day_value = parse_decimal(text, 8, 2);
-    const auto hour_value = parse_decimal(text, 11, 2);
-    const auto minute_value = parse_decimal(text, 14, 2);
-    const auto second_value = parse_decimal(text, 17, 2);
+    const auto year_value = parse_digits(text, 0, 4);
+    const auto month_value = parse_digits(text, 5, 2);
+    const auto day_value = parse_digits(text, 8, 2);
+    const auto hour_value = parse_digits(text, 11, 2);
+    const auto minute_value = parse_digits(text, 14, 2);
+    const auto second_value = parse_digits(text, 17, 2);
     if (!year_value || !month_value || !day_value || !hour_value || !minute_value || !second_value ||
         *hour_value > 23 || *minute_value > 59 || *second_value > 60) {
         return std::unexpected(decoding_error("invalid PostgreSQL timestamp: " + std::string{text}));
@@ -115,6 +116,9 @@ template<typename T>
     std::int64_t fractional_microseconds = 0;
     if (cursor < text.size() && text[cursor] == '.') {
         ++cursor;
+        if (!parse_digits(text, cursor, 1)) {
+            return std::unexpected(decoding_error("invalid PostgreSQL timestamp: " + std::string{text}));
+        }
         std::size_t digits = 0;
         while (cursor < text.size() && text[cursor] >= '0' && text[cursor] <= '9') {
             if (digits < 6) {
@@ -129,32 +133,34 @@ template<typename T>
         }
     }
 
-    int offset_minutes = 0;
+    std::chrono::seconds zone_offset{0};
     if (cursor < text.size() && text[cursor] != 'Z' && text[cursor] != 'z') {
         const char sign = text[cursor];
         if (sign != '+' && sign != '-') {
             return std::unexpected(decoding_error("invalid PostgreSQL timestamp zone: " + std::string{text}));
         }
         ++cursor;
-        const auto zone_hour = parse_decimal(text, cursor, 2);
-        if (!zone_hour) {
+        const auto zone_hour = parse_digits(text, cursor, 2);
+        if (!zone_hour || *zone_hour > 23) {
             return std::unexpected(decoding_error("invalid PostgreSQL timestamp zone: " + std::string{text}));
         }
         cursor += 2;
-        int zone_minute = 0;
-        if (cursor < text.size() && text[cursor] == ':') {
-            ++cursor;
-            const auto parsed_minute = parse_decimal(text, cursor, 2);
-            if (!parsed_minute) {
+        zone_offset = std::chrono::hours{*zone_hour};
+        // Minutes, then seconds: dates from before standard time have both, as in -03:06:28.
+        for (const std::chrono::seconds unit : {std::chrono::seconds{60}, std::chrono::seconds{1}}) {
+            if (cursor == text.size() || text[cursor] != ':') {
+                break;
+            }
+            const auto part = parse_digits(text, cursor + 1, 2);
+            if (!part || *part > 59) {
                 return std::unexpected(decoding_error("invalid PostgreSQL timestamp zone: " + std::string{text}));
             }
-            zone_minute = *parsed_minute;
-            cursor += 2;
+            cursor += 3;
+            zone_offset += *part * unit;
         }
-        if (*zone_hour > 23 || zone_minute > 59) {
-            return std::unexpected(decoding_error("invalid PostgreSQL timestamp zone: " + std::string{text}));
+        if (sign == '-') {
+            zone_offset = -zone_offset;
         }
-        offset_minutes = (*zone_hour * 60 + zone_minute) * (sign == '+' ? 1 : -1);
     } else if (cursor < text.size()) {
         ++cursor;
     }
@@ -166,7 +172,7 @@ template<typename T>
     using namespace std::chrono;
     const auto local = sys_days{date} + hours{*hour_value} + minutes{*minute_value} +
                        seconds{*second_value} + microseconds{fractional_microseconds};
-    const auto utc = local - minutes{offset_minutes};
+    const auto utc = local - zone_offset;
 
     // Microseconds hold every four-digit year, but system_clock may count
     // nanoseconds, which only reach 2262.
