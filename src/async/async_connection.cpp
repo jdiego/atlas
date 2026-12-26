@@ -168,21 +168,26 @@ void async_connection::cleanup() noexcept {
 }
 
 // ── Static factory ─────────────────────────────────────────────────────────
-// Non-blockingly establishes a connection: PQconnectStart followed by
-// PQconnectPoll driven off the socket until it reports OK or FAILED.
-// On every exit path libpq owns the socket and the descriptor has let go of it.
+// Not a coroutine: it copies `connstr` before it returns, because a coroutine
+// would read it only once it is awaited.
 pg_awaitable<async_connection> async_connection::connect(executor_type ex, std::string_view connstr,
                                                          std::chrono::milliseconds cleanup_budget,
                                                          std::size_t statement_cache_size) {
-    if (connstr.find('\0') != std::string_view::npos) {
+    return open(std::move(ex), std::string{connstr}, cleanup_budget, statement_cache_size);
+}
+
+// Non-blockingly establishes a connection: PQconnectStart followed by
+// PQconnectPoll driven off the socket until it reports OK or FAILED.
+// On every exit path libpq owns the socket and the descriptor has let go of it.
+pg_awaitable<async_connection> async_connection::open(executor_type ex, std::string connstr,
+                                                      std::chrono::milliseconds cleanup_budget,
+                                                      std::size_t statement_cache_size) {
+    if (connstr.find('\0') != std::string::npos) {
         co_return std::unexpected(
             pg::error{"connection string contains an embedded NUL byte", pg::errc::invalid_argument});
     }
 
-    // string_view carries no NUL-terminator guarantee; libpq needs a C string.
-    const std::string connstr_str{connstr};
-
-    PGconn *connection = PQconnectStart(connstr_str.c_str());
+    PGconn *connection = PQconnectStart(connstr.c_str());
     if (connection == nullptr) {
         co_return std::unexpected(pg::error{"PQconnectStart returned null", pg::errc::connection_failure});
     }

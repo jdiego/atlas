@@ -336,6 +336,7 @@ public:
         co_return result;
     }
 
+    // The savepoint operations copy `name` before they return.
     [[nodiscard]] auto savepoint(std::string_view name) -> pg_awaitable<void> {
         return transaction_.savepoint(name);
     }

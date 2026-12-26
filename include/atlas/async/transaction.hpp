@@ -10,6 +10,7 @@
 #include <expected>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace atlas {
@@ -53,7 +54,9 @@ public:
     // connection. See async_connection::execute_prepared.
     [[nodiscard]] pg_awaitable<pg::result> execute_prepared(std::string_view sql, std::span<const char *const> params);
 
-    // Sends SAVEPOINT <name>.
+    // Sends SAVEPOINT <name>. This and the two functions below copy `name` before
+    // they return; this object must stay alive, unmoved, until the awaitable
+    // finishes.
     [[nodiscard]] asio::awaitable<std::expected<void, pg::error>> savepoint(std::string_view name);
 
     // Sends ROLLBACK TO SAVEPOINT <name>.
@@ -74,6 +77,10 @@ private:
 
     [[nodiscard]] auto active_connection() -> std::expected<pool_connection *, pg::error>;
     void finish() noexcept;
+
+    // Sends a savepoint statement, or returns why it could not be built. A
+    // transaction that has ended is reported first.
+    [[nodiscard]] pg_awaitable<void> run_savepoint(pg_expected<std::string> statement);
 };
 
 } // namespace atlas
