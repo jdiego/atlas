@@ -13,7 +13,6 @@
 #include <cstdint>
 #include <span>
 #include <string>
-#include <vector>
 
 namespace ut = boost::ut;
 namespace asio = boost::asio;
@@ -84,21 +83,21 @@ ut::suite<"runtime/timestamps"> timestamps_suite = [] {
 
         const auto completed = atlas_test::run_on(context, [&]() -> asio::awaitable<bool> {
             constexpr std::span<const char *const> no_parameters{};
-            const auto run_all = [&](std::vector<std::string> statements) -> asio::awaitable<void> {
-                for (const auto &statement : statements) {
-                    expect((co_await pool.execute(statement, no_parameters)).has_value() >> fatal) << statement;
-                }
+            const std::string statements[] = {
+                "DROP TABLE IF EXISTS atlas_timestamp_events",
+                atlas::create_table_sql(atlas::mapping_of<Event>()),
+                "INSERT INTO atlas_timestamp_events VALUES (1, '2024-03-15 12:00:00+00'), (2, 'infinity')",
             };
-            co_await run_all({"DROP TABLE IF EXISTS atlas_timestamp_events",
-                              atlas::create_table_sql(atlas::mapping_of<Event>()),
-                              "INSERT INTO atlas_timestamp_events VALUES (1, '2024-03-15 12:00:00+00'), (2, 'infinity')"});
+            for (const auto &statement : statements) {
+                expect((co_await pool.execute(statement, no_parameters)).has_value() >> fatal) << statement;
+            }
 
             const auto infinite = co_await session.get<Event>(2);
             expect(!infinite.has_value() >> fatal);
             expect(infinite.error().message.contains("infinite")) << infinite.error().message;
             expect(!infinite.error().message.contains("DateStyle")) << infinite.error().message;
 
-            co_await run_all({"SET DateStyle = 'German'"});
+            expect((co_await pool.execute("SET DateStyle = 'German'", no_parameters)).has_value() >> fatal);
             const auto entity = co_await session.get<Event>(1);
             expect(!entity.has_value() >> fatal);
             expect(entity.error().code == atlas::pg::errc::decoding_failure);
@@ -108,7 +107,7 @@ ut::suite<"runtime/timestamps"> timestamps_suite = [] {
             expect(!column.has_value() >> fatal);
             expect(column.error().message.contains("German")) << column.error().message;
 
-            co_await run_all({"SET DateStyle = 'ISO'"});
+            expect((co_await pool.execute("SET DateStyle = 'ISO'", no_parameters)).has_value() >> fatal);
             expect((co_await session.get<Event>(1)).has_value());
             co_return true;
         }());
