@@ -74,13 +74,10 @@ struct column_t {
 // Factory function + deduction guide
 // ---------------------------------------------------------------------------
 
-template<typename Entity, typename T, typename... Constraints>
-constexpr auto make_column(
-    std::string_view    name,
-    T Entity::*         member_ptr,
-    Constraints&&...    cs)
-    -> column_t<Entity, T Entity::*, std::remove_cvref_t<Constraints>...>
-{
+// A default needs default_value(v): a bare value is not a constraint.
+template <typename Entity, typename T, is_constraint... Constraints>
+constexpr auto make_column(std::string_view name, T Entity::*member_ptr, Constraints &&...cs)
+    -> column_t<Entity, T Entity::*, std::remove_cvref_t<Constraints>...> {
     return {
         name,
         member_ptr,

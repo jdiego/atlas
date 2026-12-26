@@ -69,9 +69,9 @@ constexpr auto schema = atlas::make_schema<app::User>();
 
 Atlas quotes every table and column name, so reserved words work and names are case-sensitive: `"Users"` and `"users"` are different tables. Write a schema-qualified table as `"app.users"`; a dot always separates schema from table.
 
-`mapping_of<T>()` rejects an invalid mapping at compile time: duplicate column names, a member mapped twice, an optional primary key, more than one primary key, a foreign key whose type differs from the column it references, or a default that the column cannot hold.
+`mapping_of<T>()` rejects an invalid mapping at compile time: an argument of `make_column()` that is not a constraint, such as `42` in place of `default_value(42)`, duplicate column names, a member mapped twice, an optional primary key, more than one primary key, a foreign key whose type differs from the column it references, or a default that the column cannot hold. `make_schema<...>()` also rejects a foreign key to a member that its entity does not map, when the schema has both entities.
 
-`create_table_sql(mapping_of<T>())` writes one table, and the tables it references must exist already. `create_schema_sql(schema)` returns the statements for a whole schema, in the order to run them. It adds foreign keys last, so tables can be registered in any order and can reference each other:
+`create_table_sql(mapping_of<T>())` writes one table, and the tables it references must exist already. `create_schema_sql(schema)` returns the statements for a whole schema, in the order to run them. It adds foreign keys last, so tables can be registered in any order and can reference each other. Both throw `std::invalid_argument` for a foreign key to an unmapped member, which `make_storage()` does not check:
 
 ```cpp
 for (const auto& statement : atlas::create_schema_sql(schema)) {

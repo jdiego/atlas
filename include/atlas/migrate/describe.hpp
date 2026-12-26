@@ -157,10 +157,10 @@ template <typename Column, typename Storage>
 
 template <typename Table, typename Storage>
 [[nodiscard]] auto describe_table(const Table &source, const Storage &storage) -> std::expected<table, pg::error> {
-    if (atlas::detail::has_duplicate_column_name(source)) {
+    if (atlas::detail::find_duplicate_column_name(source)) {
         return std::unexpected(table_error(source.name, "two columns share the same name"));
     }
-    if (atlas::detail::has_duplicate_member(source)) {
+    if (atlas::detail::find_duplicate_member(source)) {
         return std::unexpected(table_error(source.name, "a member is mapped to more than one column"));
     }
     if (atlas::detail::table_checks<Table>::primary_key_count > 1) {

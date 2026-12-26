@@ -17,8 +17,9 @@
 //   create_schema_sql(storage)       — every table, then every foreign key, so
 //                                      the order of the tables does not matter
 //
-// mapping_of() checks the defaults of a table at compile time. For a table that
-// did not go through it, a default that cannot be written throws
+// mapping_of() checks the defaults of a table at compile time, and make_schema()
+// its foreign keys. For a table that did not go through them, a default that cannot
+// be written, or a foreign key to a member that is not mapped, throws
 // std::invalid_argument, instead of giving SQL that means something else.
 
 #include <cmath>
@@ -227,22 +228,16 @@ void for_each_referenced_member(const Column &column, const Tables &tables, Visi
         column.constraints);
 }
 
-// The name of the column that maps the member a foreign key references.
-template <typename Table, typename MemberPtr>
-[[nodiscard]] constexpr auto referenced_column_name(const Table &table, MemberPtr member) -> std::string_view {
-    const auto found = table.try_find_column(member);
-    if (!found) {
-        throw "a foreign key references a member that its table does not map";
-    }
-    return found->name;
-}
-
-// Calls visit(clause) with the REFERENCES clause of each foreign key of a column.
-template <typename Column, typename Tables, typename Visitor>
-void for_each_reference(const Column &column, const Tables &tables, Visitor visit) {
-    for_each_referenced_member(column, tables, [&](const auto &table, auto member) {
-        visit("REFERENCES " + quote_table_name(table.name) + "(" +
-              quote_identifier(referenced_column_name(table, member)) + ")");
+// Calls visit(clause) with the REFERENCES clause of each foreign key of a column of
+// table.
+template <typename Table, typename Column, typename Tables, typename Visitor>
+void for_each_reference(const Table &table, const Column &column, const Tables &tables, Visitor visit) {
+    for_each_referenced_member(column, tables, [&](const auto &referenced_table, auto member) {
+        const auto referenced = referenced_table.try_find_column(member);
+        if (!referenced) {
+            throw std::invalid_argument{unmapped_reference_message(table.name, column.name, referenced_table.name)};
+        }
+        visit("REFERENCES " + quote_table_name(referenced_table.name) + "(" + quote_identifier(referenced->name) + ")");
     });
 }
 
@@ -273,7 +268,7 @@ template <typename Table, typename Tables>
 [[nodiscard]] auto create_table_with_references(const Table &table, const Tables &tables) -> std::string {
     return create_table_text("CREATE TABLE IF NOT EXISTS ", table, [&](const auto &column) {
         std::string clauses;
-        for_each_reference(column, tables, [&](const std::string &clause) { clauses += " " + clause; });
+        for_each_reference(table, column, tables, [&](const std::string &clause) { clauses += " " + clause; });
         return clauses;
     });
 }
@@ -306,7 +301,7 @@ template <typename... Tables>
     });
     storage.for_each_table([&](const auto &table) {
         table.for_each_column([&](const auto &column) {
-            detail::for_each_reference(column, storage, [&](const std::string &clause) {
+            detail::for_each_reference(table, column, storage, [&](const std::string &clause) {
                 statements.push_back("ALTER TABLE " + detail::quote_table_name(table.name) + " ADD FOREIGN KEY (" +
                                      detail::quote_identifier(column.name) + ") " + clause + ";");
             });

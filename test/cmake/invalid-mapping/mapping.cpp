@@ -1,5 +1,5 @@
 // Compiled once per case by check_invalid_mappings.cmake, with ATLAS_CASE set to
-// one of the constants below. Every case but `valid` must be rejected.
+// one of the constants below. The script says which cases must be rejected.
 
 #include "atlas/schema/mapping.hpp"
 #include "atlas/runtime/crud.hpp"
@@ -25,11 +25,16 @@
 #define default_range 13
 #define unresolved_reference 14
 #define enum_codec_only 15
+#define bare_value 16
+#define unmapped_reference 17
+#define unmapped_self_reference 18
+#define reference_outside_the_schema 19
 
 namespace fixture {
 
 struct Owner {
     std::int64_t id{};
+    std::int64_t unmapped{};
 };
 
 constexpr auto atlas_mapping(Owner *) {
@@ -92,6 +97,14 @@ constexpr auto atlas_mapping(Entity *) {
                               make_column("other", &Entity::other, references<Unmapped>(&Unmapped::id)));
 #elif ATLAS_CASE == enum_codec_only
     return make_table<Entity>("entities", id, make_column("color", &Entity::color));
+#elif ATLAS_CASE == bare_value
+    return make_table<Entity>("entities", id, make_column("other", &Entity::other, 42));
+#elif ATLAS_CASE == unmapped_reference || ATLAS_CASE == reference_outside_the_schema
+    return make_table<Entity>("entities", id,
+                              make_column("owner_id", &Entity::other, references<Owner>(&Owner::unmapped)));
+#elif ATLAS_CASE == unmapped_self_reference
+    return make_table<Entity>("entities", id,
+                              make_column("other", &Entity::other, references<Entity>(&Entity::nullable)));
 #endif
 }
 
@@ -111,6 +124,12 @@ struct atlas::postgres_codec<fixture::Color> {
 #endif
 
 constexpr auto mapping = atlas::mapping_of<fixture::Entity>();
+
+#if ATLAS_CASE == valid || ATLAS_CASE == unmapped_reference
+constexpr auto schema = atlas::make_schema<fixture::Entity, fixture::Owner>();
+#elif ATLAS_CASE == unmapped_self_reference || ATLAS_CASE == reference_outside_the_schema
+constexpr auto schema = atlas::make_schema<fixture::Entity>();
+#endif
 
 #if ATLAS_CASE == valid || ATLAS_CASE == generated_type || ATLAS_CASE == unresolved_reference ||                       \
     ATLAS_CASE == enum_codec_only
