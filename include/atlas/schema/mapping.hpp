@@ -41,10 +41,10 @@ template<typename Entity>
 
     // atlas::migrate::describe() repeats these checks at runtime, because
     // make_storage() skips them.
-    static_assert(!detail::has_duplicate_column_name(detail::adl_mapping(static_cast<entity_type *>(nullptr))),
-                  "invalid atlas_mapping: two columns share the same name");
-    static_assert(!detail::has_duplicate_member(detail::adl_mapping(static_cast<entity_type *>(nullptr))),
-                  "invalid atlas_mapping: a member is mapped to more than one column");
+    static_assert(!detail::find_duplicate_column_name(detail::adl_mapping(static_cast<entity_type *>(nullptr))),
+                  detail::duplicate_column_name_message(detail::adl_mapping(static_cast<entity_type *>(nullptr))));
+    static_assert(!detail::find_duplicate_member(detail::adl_mapping(static_cast<entity_type *>(nullptr))),
+                  detail::duplicate_member_message(detail::adl_mapping(static_cast<entity_type *>(nullptr))));
     static_assert(!checks::has_optional_primary_key,
                   "invalid atlas_mapping: a primary key cannot be std::optional");
     static_assert(checks::primary_key_count <= 1,
@@ -67,6 +67,10 @@ concept mapped_source = mapped_entity<detail::source_entity_t<Source>>;
 template<typename... Entities>
     requires(mapped_entity<Entities> && ...)
 [[nodiscard]] constexpr auto make_schema() {
+    // mapping_of() cannot check this: two entities that reference each other would
+    // each need the other's mapping first.
+    static_assert(detail::find_unmapped_reference(make_storage(mapping_of<Entities>()...)).empty(),
+                  "invalid atlas_mapping: " + detail::find_unmapped_reference(make_storage(mapping_of<Entities>()...)));
     return make_storage(mapping_of<Entities>()...);
 }
 

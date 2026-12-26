@@ -1,5 +1,6 @@
 #include <boost/ut.hpp>
 
+#include "atlas/query/select.hpp"
 #include "atlas/schema/column.hpp"
 #include "atlas/schema/constraints.hpp"
 #include "atlas/schema/ddl.hpp"
@@ -79,6 +80,49 @@ constexpr auto atlas_mapping(Team *) {
     return atlas::make_table<Team>(
         "app.teams", atlas::make_column("id", &Team::id, atlas::primary_key()),
         atlas::make_column("lead_id", &Team::lead_id, atlas::references<Employee>(&Employee::id)));
+}
+
+struct Category {
+    std::int64_t id{};
+    std::optional<std::int64_t> parent_id{};
+};
+
+constexpr auto atlas_mapping(Category *) {
+    return atlas::make_table<Category>(
+        "categories", atlas::make_column("id", &Category::id, atlas::primary_key()),
+        atlas::make_column("parent_id", &Category::parent_id, atlas::references<Category>(&Category::id)));
+}
+
+struct Label {
+    std::int64_t id{};
+    std::int64_t unmapped{};
+};
+
+constexpr auto atlas_mapping(Label *) {
+    return atlas::make_table<Label>("labels", atlas::make_column("id", &Label::id, atlas::primary_key()));
+}
+
+struct Item {
+    std::int64_t id{};
+    std::int64_t label{};
+};
+
+// Its foreign key references a member that Label does not map.
+constexpr auto atlas_mapping(Item *) {
+    return atlas::make_table<Item>(
+        "items", atlas::make_column("id", &Item::id, atlas::primary_key()),
+        atlas::make_column("label_id", &Item::label, atlas::references<Label>(&Label::unmapped)));
+}
+
+// The message of the std::invalid_argument that write() throws.
+template <typename Write>
+[[nodiscard]] auto refusal(Write write) -> std::string {
+    try {
+        (void)write();
+    } catch (const std::invalid_argument &error) {
+        return error.what();
+    }
+    return "nothing was thrown";
 }
 
 // The definition of a column of Setting with the given default.
@@ -281,6 +325,35 @@ ut::suite<"schema/ddl"> ddl_suite = [] {
                R"(ALTER TABLE "employees" ADD FOREIGN KEY ("team_id") REFERENCES "app"."teams"("id");)");
         expect(statements[3] ==
                R"(ALTER TABLE "app"."teams" ADD FOREIGN KEY ("lead_id") REFERENCES "employees"("id");)");
+    };
+
+    "a foreign key can reference its own table"_test = [] {
+        const auto statements = atlas::create_schema_sql(atlas::make_schema<ddl_fixture::Category>());
+
+        expect((statements.size() == 2_ul) >> fatal);
+        expect(statements[1] ==
+               R"(ALTER TABLE "categories" ADD FOREIGN KEY ("parent_id") REFERENCES "categories"("id");)");
+    };
+
+    "a foreign key to a member without a column is refused"_test = [] {
+        using ddl_fixture::Item;
+        using ddl_fixture::Label;
+        using ddl_fixture::refusal;
+        const auto items = atlas::mapping_of<Item>();
+        const auto storage = atlas::make_storage(items, atlas::mapping_of<Label>());
+        const std::string message =
+            R"(column "label_id" of table "items": its foreign key references a member that table "labels" does not map)";
+
+        expect(refusal([&] { return atlas::create_table_sql(items); }) == message);
+        expect(refusal([&] { return atlas::create_table_sql(items, storage); }) == message);
+        expect(refusal([&] { return atlas::create_schema_sql(storage); }) == message);
+    };
+
+    "a query ignores a foreign key to an entity it does not use"_test = [] {
+        using ddl_fixture::Employee;
+        const auto sql = atlas::select_all<Employee>().to_sql(atlas::make_schema<Employee>());
+
+        expect(sql == R"(SELECT e."id", e."team_id" FROM "employees" e)") << sql;
     };
 
     "a generated integer column becomes an identity column"_test = [] {

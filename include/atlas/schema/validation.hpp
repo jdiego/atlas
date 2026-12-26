@@ -1,17 +1,21 @@
 #pragma once
 
-// Compile-time checks over a complete table descriptor. mapping_of() turns each
-// one into a static_assert, so a mapping mistake is reported by name instead of
-// surfacing as a PostgreSQL error at runtime.
+// Compile-time checks over a complete table descriptor, and over the tables of a
+// schema. mapping_of() and make_schema() turn each one into a static_assert, so a
+// mapping mistake is reported by name instead of surfacing as a PostgreSQL error
+// at runtime.
 
 #include "atlas/query/comparison.hpp"
 #include "atlas/schema/column.hpp"
 #include "atlas/schema/constraints.hpp"
+#include "atlas/schema/storage.hpp"
 #include "atlas/schema/table.hpp"
 #include "atlas/schema/type_traits.hpp"
 
 #include <cstddef>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 
@@ -27,15 +31,23 @@ struct remove_optional<std::optional<T>> {
     using type = T;
 };
 
-// True when `matches(left, right)` holds for any two distinct columns.
+struct column_pair {
+    std::string_view left;
+    std::string_view right;
+};
+
+// The names of the first two distinct columns for which `matches(left, right)` holds.
 template <typename Entity, typename... Columns, typename Matches>
-[[nodiscard]] constexpr auto any_column_pair(const table_t<Entity, Columns...> &table, Matches matches) -> bool {
-    bool found = false;
+[[nodiscard]] constexpr auto find_column_pair(const table_t<Entity, Columns...> &table, Matches matches)
+    -> std::optional<column_pair> {
+    std::optional<column_pair> found;
     std::size_t left_index = 0;
     table.for_each_column([&](const auto &left) {
         std::size_t right_index = 0;
         table.for_each_column([&](const auto &right) {
-            found = found || (left_index < right_index && matches(left, right));
+            if (!found && left_index < right_index && matches(left, right)) {
+                found = column_pair{left.name, right.name};
+            }
             ++right_index;
         });
         ++left_index;
@@ -44,19 +56,71 @@ template <typename Entity, typename... Columns, typename Matches>
 }
 
 template <typename Table>
-[[nodiscard]] constexpr auto has_duplicate_column_name(const Table &table) -> bool {
-    return any_column_pair(table, [](const auto &left, const auto &right) { return left.name == right.name; });
+[[nodiscard]] constexpr auto find_duplicate_column_name(const Table &table) -> std::optional<column_pair> {
+    return find_column_pair(table, [](const auto &left, const auto &right) { return left.name == right.name; });
 }
 
 template <typename Table>
-[[nodiscard]] constexpr auto has_duplicate_member(const Table &table) -> bool {
-    return any_column_pair(table, [](const auto &left, const auto &right) {
+[[nodiscard]] constexpr auto find_duplicate_member(const Table &table) -> std::optional<column_pair> {
+    return find_column_pair(table, [](const auto &left, const auto &right) {
         if constexpr (std::is_same_v<decltype(left.member_ptr), decltype(right.member_ptr)>) {
             return left.member_ptr == right.member_ptr;
         } else {
             return false;
         }
     });
+}
+
+// The messages of mapping_of() and make_schema(). They are static_assert messages,
+// so the compiler shows the names in the mapping.
+[[nodiscard]] constexpr auto quoted(std::string_view name) -> std::string {
+    return '"' + std::string{name} + '"';
+}
+
+template <typename Table>
+[[nodiscard]] constexpr auto duplicate_column_name_message(const Table &table) -> std::string {
+    const auto found = find_duplicate_column_name(table);
+    return "invalid atlas_mapping: two columns share the same name: " + quoted(found ? found->left : "") +
+           " in table " + quoted(table.name);
+}
+
+template <typename Table>
+[[nodiscard]] constexpr auto duplicate_member_message(const Table &table) -> std::string {
+    const auto found = find_duplicate_member(table);
+    return "invalid atlas_mapping: a member is mapped to more than one column: " + quoted(found ? found->left : "") +
+           " and " + quoted(found ? found->right : "") + " in table " + quoted(table.name);
+}
+
+[[nodiscard]] constexpr auto unmapped_reference_message(std::string_view table, std::string_view column,
+                                                        std::string_view referenced_table) -> std::string {
+    return "column " + quoted(column) + " of table " + quoted(table) +
+           ": its foreign key references a member that table " + quoted(referenced_table) + " does not map";
+}
+
+// What is wrong with the first foreign key that references an unmapped member, or
+// an empty string. A key to an entity outside the storage is not checked: queries
+// build a storage with only the entities they use.
+template <typename... Tables>
+[[nodiscard]] constexpr auto find_unmapped_reference(const storage_t<Tables...> &storage) -> std::string {
+    std::string message;
+    const auto check = [&](const auto &table, const auto &column, const auto &constraint) {
+        using constraint_type = std::remove_cvref_t<decltype(constraint)>;
+        if constexpr (is_references<constraint_type>) {
+            using referenced_entity = typename constraint_type::ref_entity_type;
+            if constexpr (table_index<referenced_entity, Tables...>() < sizeof...(Tables)) {
+                const auto &referenced = storage.template get_table<referenced_entity>();
+                if (message.empty() && !referenced.try_find_column(constraint.column_ptr)) {
+                    message = unmapped_reference_message(table.name, column.name, referenced.name);
+                }
+            }
+        }
+    };
+    storage.for_each_table([&](const auto &table) {
+        table.for_each_column([&](const auto &column) {
+            std::apply([&](const auto &...constraint) { (check(table, column, constraint), ...); }, column.constraints);
+        });
+    });
+    return message;
 }
 
 template <typename Member, typename Constraint>
