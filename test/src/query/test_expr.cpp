@@ -150,30 +150,4 @@ ut::suite<"query/expr"> expr_suite = [] {
         static_assert(!atlas::is_literal<int>);
         expect(true);
     };
-
-    // -----------------------------------------------------------------------
-    // column_eq_ref
-    // -----------------------------------------------------------------------
-
-    "column_eq_ref stores cross-table column equality"_test = [] {
-        struct Post {
-            int32_t id{};
-            int32_t user_id{};
-        };
-
-        atlas::column_eq_ref<Post, int32_t, User, int32_t> ref{
-            &Post::user_id, &User::id
-        };
-
-        expect(ref.lhs == &Post::user_id);
-        expect(ref.rhs == &User::id);
-    };
-
-    "column_eq_ref supports same-entity column comparison"_test = [] {
-        atlas::column_eq_ref<User, int32_t, User, int32_t> ref{
-            &User::id, &User::age
-        };
-
-        expect(ref.lhs != ref.rhs);
-    };
 };

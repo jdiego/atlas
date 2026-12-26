@@ -59,13 +59,6 @@ struct column_t {
         return (std::is_same_v<C, Constraints> || ...);
     }
 
-    // Returns a const ref to the first constraint of type C.
-    // Only well-formed when has_constraint<C>() is true.
-    template<typename C>
-    constexpr const C& get_constraint() const noexcept {
-        return std::get<C>(constraints);
-    }
-
     // Read the mapped member from an entity instance.
     constexpr const member_type& get(const Entity& e) const noexcept {
         return e.*member_ptr;

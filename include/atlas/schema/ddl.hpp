@@ -227,12 +227,22 @@ void for_each_referenced_member(const Column &column, const Tables &tables, Visi
         column.constraints);
 }
 
+// The name of the column that maps the member a foreign key references.
+template <typename Table, typename MemberPtr>
+[[nodiscard]] constexpr auto referenced_column_name(const Table &table, MemberPtr member) -> std::string_view {
+    const auto found = table.try_find_column(member);
+    if (!found) {
+        throw "a foreign key references a member that its table does not map";
+    }
+    return found->name;
+}
+
 // Calls visit(clause) with the REFERENCES clause of each foreign key of a column.
 template <typename Column, typename Tables, typename Visitor>
 void for_each_reference(const Column &column, const Tables &tables, Visitor visit) {
     for_each_referenced_member(column, tables, [&](const auto &table, auto member) {
-        visit("REFERENCES " + quote_table_name(table.name) + "(" + quote_identifier(find_column(table, member).name) +
-              ")");
+        visit("REFERENCES " + quote_table_name(table.name) + "(" +
+              quote_identifier(referenced_column_name(table, member)) + ")");
     });
 }
 
