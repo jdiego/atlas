@@ -41,12 +41,12 @@ ut::suite<"schema/column"> column_suite = [] {
         expect(!col.has_constraint<atlas::unique_t>());
     };
 
-    "get_constraint returns the stored constraint value"_test = [] {
+    "a column stores the value of a constraint"_test = [] {
         auto col = atlas::make_column("weight", &Widget::weight,
                                       atlas::default_value(3.14));
 
         expect(col.has_constraint<atlas::default_value_t<double>>());
-        const auto& dv = col.get_constraint<atlas::default_value_t<double>>();
+        const auto& dv = std::get<atlas::default_value_t<double>>(col.constraints);
         expect(dv.value == 3.14);
     };
 

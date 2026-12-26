@@ -9,10 +9,6 @@
 // for_each_column drives both DDL generation (ddl.hpp) and row decoding
 // (postgres/codec.hpp): it visits every column_t in declaration order, which
 // guarantees that SQL column order and parameter array order are identical.
-//
-// find_column is used by references_t resolution in DDL: given a member
-// pointer to the referenced column, it locates the column_t that holds its
-// name and type information. Also exposed as a free function for ergonomics.
 
 #include <cstddef>
 #include <optional>
@@ -100,29 +96,7 @@ struct table_t {
 
         return found;
     }
-
-    // As try_find_column, for callers that require the column to be mapped.
-    // Runtime code should use try_find_column, which does not throw.
-    template<typename MemberPtr>
-    [[nodiscard]] constexpr auto find_column(MemberPtr ptr) const {
-        const auto found = try_find_column(ptr);
-        if (!found) {
-            throw "find_column: member pointer not found in this table";
-        }
-
-        return *found;
-    }
 };
-
-// ---------------------------------------------------------------------------
-// Free function overload — delegates to member for ergonomics.
-// ---------------------------------------------------------------------------
- 
-template<typename Entity, typename... Columns, typename MemberPtr>
-[[nodiscard]] constexpr auto find_column(const table_t<Entity, Columns...>& tbl, MemberPtr ptr)
-{
-    return tbl.find_column(ptr);
-}
 
 // ---------------------------------------------------------------------------
 // Factory

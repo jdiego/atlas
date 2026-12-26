@@ -1,7 +1,6 @@
 // Tests for atlas/query/join.hpp + join integration in select_query.
 //
-// Verifies join_clause struct, is_join_clause concept, and select_query
-// inner_join / left_join methods.
+// Verifies join_clause struct and select_query inner_join / left_join methods.
 
 #include <boost/ut.hpp>
 
@@ -86,26 +85,6 @@ ut::suite<"query/join"> join_suite = [] {
         };
 
         static_assert(std::remove_cvref_t<decltype(jc)>::kind == atlas::join_kind::left);
-        expect(true);
-    };
-
-    // -----------------------------------------------------------------------
-    // is_join_clause concept
-    // -----------------------------------------------------------------------
-
-    "is_join_clause accepts join_clause and rejects others"_test = [] {
-        using on_pred_t = atlas::eq_expr<
-            atlas::column_ref<Post, int32_t>,
-            atlas::column_ref<User, int32_t>>;
-
-        static_assert(atlas::is_join_clause<
-            atlas::join_clause<Post, on_pred_t, atlas::join_kind::inner>>);
-        static_assert(atlas::is_join_clause<
-            atlas::join_clause<Post, on_pred_t, atlas::join_kind::left>>);
-
-        static_assert(!atlas::is_join_clause<int>);
-        static_assert(!atlas::is_join_clause<on_pred_t>);
-
         expect(true);
     };
 

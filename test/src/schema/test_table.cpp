@@ -90,11 +90,12 @@ ut::suite<"schema/table"> table_suite = [] {
         expect(names[3] == "score");
     };
 
-    "find_column returns the right column by member pointer"_test = [] {
-        auto t = make_user_table();
-        const auto& email_col = atlas::find_column(t, &User::email);
-        expect(email_col.name == "email");
-        expect(email_col.has_constraint<atlas::unique_t>());
+    "try_find_column returns the right column by member pointer"_test = [] {
+        const auto t = make_user_table();
+        const auto email_col = t.try_find_column(&User::email);
+        expect(email_col.has_value() >> fatal);
+        expect(email_col->name == "email");
+        expect(email_col->has_constraint<atlas::unique_t>());
     };
 
     "try_find_column reports an unmapped member without throwing"_test = [] {

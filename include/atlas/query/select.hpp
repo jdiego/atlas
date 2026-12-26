@@ -564,10 +564,6 @@ private:
                             sql += "INNER JOIN ";
                         } else if constexpr (Join::kind == join_kind::left) {
                             sql += "LEFT JOIN ";
-                        } else if constexpr (Join::kind == join_kind::right) {
-                            sql += "RIGHT JOIN ";
-                        } else if constexpr (Join::kind == join_kind::full) {
-                            sql += "FULL JOIN ";
                         } else {
                             static_assert(detail::always_false<Join>, "select_query::to_sql(): unsupported join kind");
                         }

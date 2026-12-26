@@ -127,19 +127,6 @@ using literal_operand_t = literal<std::remove_cvref_t<V>>;
 
 
 // ---------------------------------------------------------------------------
-// column_eq_ref<LhsEntity, LhsT, RhsEntity, RhsT>
-// ---------------------------------------------------------------------------
-// Models a cross-table column equality used in JOIN ON clauses.
-// e.g. eq(&Post::user_id, &User::id)
-// Both sides are resolved to qualified column names at serialisation time;
-// no parameter placeholder is emitted.
-template <typename LhsEntity, typename LhsT, typename RhsEntity, typename RhsT>
-struct column_eq_ref {
-    LhsT LhsEntity::*lhs;
-    RhsT RhsEntity::*rhs;
-};
-
-// ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
 

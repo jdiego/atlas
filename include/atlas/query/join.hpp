@@ -25,8 +25,8 @@
 // inner_join<RhsSource, RhsTag>(...) signature is preserved for callers, but
 // the canonicalised source flows into join_clause as a single type.
 //
-// The ON predicate is typically a column_eq_ref (cross-table column equality)
-// or any node satisfying is_predicate.
+// The ON predicate is any node satisfying is_predicate, typically an equality of
+// two columns.
 
 #include <type_traits>
 
@@ -38,7 +38,7 @@ namespace atlas {
 // join_kind
 // ---------------------------------------------------------------------------
 
-enum class join_kind { inner, left, right, full };
+enum class join_kind { inner, left };
 
 // ---------------------------------------------------------------------------
 // join_clause<RhsSource, OnPredicate, Kind>
@@ -67,22 +67,6 @@ struct join_clause {
     // The ON predicate: serialised as "ON <predicate>".
     OnPredicate on;
 };
-
-// ---------------------------------------------------------------------------
-// Concept: is_join_clause
-// ---------------------------------------------------------------------------
-
-namespace detail {
-
-template<typename T> struct is_join_clause_impl : std::false_type {};
-
-template<typename Src, typename P, join_kind K>
-struct is_join_clause_impl<join_clause<Src, P, K>> : std::true_type {};
-
-} // namespace detail
-
-template<typename T>
-concept is_join_clause = detail::is_join_clause_impl<std::remove_cvref_t<T>>::value;
 
 // ---------------------------------------------------------------------------
 // NOTE: select_query join methods
