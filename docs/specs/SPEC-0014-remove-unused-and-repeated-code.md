@@ -46,7 +46,7 @@ Each of these exists once or not at all, and applications see no difference beyo
 ## Non-goals
 
 - **One template for the comparison and aggregate nodes, and deleting names that only tests use.** Decided in [jdiego/atlas#70](https://github.com/jdiego/atlas/issues/70). [jdiego/atlas#99](https://github.com/jdiego/atlas/pull/99) deleted the names, and the templates are [jdiego/atlas#105](https://github.com/jdiego/atlas/issues/105).
-- **Removing functions of `pg::connection`.** Waiting for a decision in [jdiego/atlas#69](https://github.com/jdiego/atlas/issues/69).
+- **Removing functions of `pg::connection`.** Decided in [jdiego/atlas#69](https://github.com/jdiego/atlas/issues/69) and delivered in [jdiego/atlas#100](https://github.com/jdiego/atlas/pull/100).
 - **Changing `select_query_impl`**, until a feature needs a new clause.
 - **An owning handle for `PGconn` in `async_connection::connect`.** The leak needs an allocation failure, and the order in which Asio and libpq let go of the socket is delicate.
 - **A speed target.** Rules 9 and 10 come with a decoding benchmark whose numbers go in the pull request. A slower result does not block it.
