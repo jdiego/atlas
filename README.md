@@ -684,7 +684,7 @@ The public customization point is `atlas::postgres_codec<T>`. Built-in text code
 - `atlas::pg_uuid`;
 - `std::vector<std::uint8_t>`;
 - `std::chrono::system_clock::time_point`, within the years 1 to 9999. Writing any other year returns `pg::errc::invalid_argument`;
-- enums through their underlying integral type.
+- enums through their underlying integral type, as [Enums](#enums) explains.
 
 Encoding and decoding return `std::expected`; malformed data and an unexpected SQL `NULL` are reported as `pg::errc::decoding_failure` instead of throwing.
 
@@ -712,6 +712,22 @@ struct atlas::postgres_codec<Email> {
     }
 };
 ```
+
+### Enums
+
+Atlas stores an enum as its underlying integer, both in queries and in the columns it generates. This default is permanent: a new version of Atlas does not change what your stored data means. An enum is stored another way, such as text, only when you ask for it, with your own `postgres_codec` and `pg_type`.
+
+Give every enumerator an explicit value:
+
+```cpp
+enum class Status : int {
+    pending = 1,
+    active = 2,
+    archived = 3,
+};
+```
+
+Without explicit values, reordering the enumerators, or adding one before the end, changes the integers of the ones that move. Rows that are already stored then mean something else, and neither Atlas nor PostgreSQL can detect it.
 
 ## Build and test
 
