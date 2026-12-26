@@ -23,7 +23,13 @@ struct history_row {
     std::string name{}; // the folder
     std::string checksum{};
     bool is_finished{};
+    bool is_adopted{};
+    std::string applied_at{}; // in UTC, for a person; empty while it is unfinished
 };
+
+// What a command does with the table. To write in it, apply and adopt also have to read
+// it, and to create it if it does not exist.
+enum class history_access : std::uint8_t { read, write };
 
 struct recorded_history {
     bool has_table{};
@@ -34,14 +40,20 @@ struct recorded_history {
 [[nodiscard]] auto checksum_of(std::string_view up_sql) -> std::string;
 
 // Reads the table. It is an error if the table is not as this version of Atlas creates
-// it, or if the role cannot read it and write in it. A table that does not exist is not
-// one, if the role can create it.
-[[nodiscard]] auto read_history_table(pg::connection &connection) -> std::expected<recorded_history, pg::error>;
+// it, or if the role does not have the privileges for `access`. A table that does not
+// exist is not one, unless the role has to create it and cannot.
+[[nodiscard]] auto read_history_table(pg::connection &connection, history_access access)
+    -> std::expected<recorded_history, pg::error>;
 
+// Creates it, and then checks the privileges on it.
 [[nodiscard]] auto create_history_table(pg::connection &connection) -> std::expected<void, pg::error>;
 
 // Adds the row of a migration, in the transaction that is open, if there is one.
 [[nodiscard]] auto record_migration(pg::connection &connection, const stored_migration &migration, bool is_finished)
+    -> std::expected<void, pg::error>;
+
+// The same for a migration that Atlas did not run. If it has a row, that one changes.
+[[nodiscard]] auto record_adopted(pg::connection &connection, const stored_migration &migration)
     -> std::expected<void, pg::error>;
 
 // Names the first migration that is not the same in the files and in the table, or that

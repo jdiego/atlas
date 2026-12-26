@@ -1,7 +1,7 @@
 #pragma once
 
 // What the commands that connect to a database do on the server, apart from the history
-// (SPEC-0011, rules 4, 5, 13, 14, 17 and 18).
+// (SPEC-0011, rules 4, 5, 8, 13, 14, 17, 18 and 22).
 
 #include "atlas/pg/connection.hpp"
 #include "atlas/pg/error.hpp"
@@ -34,6 +34,21 @@ namespace atlas::migrate::detail {
 [[nodiscard]] auto take_lock(pg::connection &connection, bool &says_waiting, std::ostream &output)
     -> std::expected<void, pg::error>;
 void give_lock_back(pg::connection &connection);
+
+// Whether a session has that lock. It does not try to take it, because a runner that
+// tried at the same moment would then wait.
+[[nodiscard]] auto is_lock_taken(pg::connection &connection) -> std::expected<bool, pg::error>;
+
+// The error is that of PostgreSQL, without what the runner was doing.
+[[nodiscard]] auto begin_transaction(pg::connection &connection) -> std::expected<void, pg::error>;
+
+// `what` is what the transaction has, for the error.
+[[nodiscard]] auto commit_transaction(pg::connection &connection, std::string_view what)
+    -> std::expected<void, pg::error>;
+
+// Rolls back what is open, so that nothing is left when the command ends. If it fails, the
+// connection is lost, and PostgreSQL does it.
+void roll_back(pg::connection &connection);
 
 struct section_result {
     // The first command that began or ended a transaction, such as "COMMIT". Empty when

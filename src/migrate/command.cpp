@@ -1,5 +1,6 @@
 #include "atlas/migrate/command.hpp"
 
+#include "adopt.hpp"
 #include "apply.hpp"
 #include "atlas/migrate/generate.hpp"
 #include "atlas/migrate/snapshot.hpp"
@@ -7,6 +8,7 @@
 #include "command_line.hpp"
 #include "find.hpp"
 #include "history.hpp"
+#include "inspect.hpp"
 #include "instructions.hpp"
 #include "plan.hpp"
 #include "up_sql.hpp"
@@ -214,6 +216,23 @@ struct current_state {
     return "The migrations are valid and match the mapping.";
 }
 
+// They print what they do while they run, because that can take long.
+[[nodiscard]] auto run_on_database(const detail::command_line &options, const std::filesystem::path &default_directory,
+                                   std::ostream &output) -> std::expected<void, pg::error> {
+    const auto &database = options.database;
+    const auto directory = database.directory ? std::filesystem::path{*database.directory} : default_directory;
+    switch (options.selected) {
+    case detail::command::plan:
+        return detail::plan(database, directory, output);
+    case detail::command::status:
+        return detail::status(database, directory, output);
+    case detail::command::adopt:
+        return detail::adopt(database, directory, output);
+    default:
+        return detail::apply(database, directory, output);
+    }
+}
+
 } // namespace
 
 auto run_command(std::span<const std::string> arguments, const std::expected<schema, pg::error> &mapping,
@@ -223,13 +242,12 @@ auto run_command(std::span<const std::string> arguments, const std::expected<sch
         errors << options.error().message << "\n\n" << detail::usage;
         return wrong_command_line;
     }
-    if (options->selected == detail::command::apply) {
-        // It prints what it does while it runs, because that can take long.
-        const auto applied = detail::apply(options->apply, directory, output);
-        if (!applied) {
-            errors << applied.error().message << '\n';
+    if (options->selected != detail::command::make && options->selected != detail::command::check) {
+        const auto done = run_on_database(*options, directory, output);
+        if (!done) {
+            errors << done.error().message << '\n';
         }
-        return applied ? success : problem_to_fix;
+        return done ? success : problem_to_fix;
     }
     const auto result =
         options->selected == detail::command::make ? make(*options, mapping, directory) : check(mapping, directory);

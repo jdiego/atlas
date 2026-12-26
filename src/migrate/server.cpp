@@ -24,6 +24,12 @@ namespace {
 // SPEC-0011, rule 13. It never changes, or two releases could run at once.
 constexpr std::string_view take_lock_sql = "SELECT pg_catalog.pg_try_advisory_lock(418565087603)";
 constexpr std::string_view give_lock_back_sql = "SELECT pg_catalog.pg_advisory_unlock(418565087603)";
+// pg_locks splits a key of 64 bits in two, and then objsubid is 1.
+constexpr std::string_view find_lock_sql = R"(
+SELECT EXISTS (
+    SELECT FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_database d ON d.oid = l.database
+    WHERE d.datname = pg_catalog.current_database() AND l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+      AND ((l.classid::bigint << 32) | l.objid::bigint) = 418565087603))";
 
 // The tag is what tells: ROLLBACK TO SAVEPOINT has the tag ROLLBACK, and END has COMMIT.
 [[nodiscard]] auto controls_transaction(std::string_view command_tag) -> bool {
@@ -100,6 +106,41 @@ auto take_lock(pg::connection &connection, bool &says_waiting, std::ostream &out
 void give_lock_back(pg::connection &connection) {
     // If this fails, the lock goes when the connection closes.
     [[maybe_unused]] const auto given = connection.exec(give_lock_back_sql);
+}
+
+auto is_lock_taken(pg::connection &connection) -> std::expected<bool, pg::error> {
+    const auto found = connection.exec(find_lock_sql);
+    if (!found) {
+        return error_while("looking for another runner", found.error());
+    }
+    return found->get(0, 0).value_or(std::nullopt) == "t";
+}
+
+auto begin_transaction(pg::connection &connection) -> std::expected<void, pg::error> {
+    return connection.exec("BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE").transform([](const auto &) {});
+}
+
+auto commit_transaction(pg::connection &connection, std::string_view what) -> std::expected<void, pg::error> {
+    const auto doing = std::format("committing {}", what);
+    const auto committed = connection.exec("COMMIT");
+    if (!committed) {
+        auto failure = error_while(doing, committed.error());
+        if (!connection.is_alive()) {
+            failure.error().message += "\nThe connection was lost, so the result is not known. To see it, run: status";
+        }
+        return failure;
+    }
+    // PostgreSQL also reports success when it turns the commit into a rollback.
+    if (committed->command_tag() != "COMMIT") {
+        return error_while(doing, {"PostgreSQL rolled the transaction back.", pg::errc::transaction_aborted});
+    }
+    return {};
+}
+
+void roll_back(pg::connection &connection) {
+    if (connection.in_transaction()) {
+        [[maybe_unused]] const auto ended = connection.exec("ROLLBACK");
+    }
 }
 
 auto run_section(pg::connection &connection, std::string_view sql) -> section_result {

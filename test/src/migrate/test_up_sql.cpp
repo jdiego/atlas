@@ -120,6 +120,23 @@ ut::suite<"migrate/up_sql"> migrate_up_sql_suite = [] {
         expect(!runs_without_transaction("-- atlas: destructive\nDROP TABLE a; -- atlas: no-transaction\n"));
     };
 
+    "is_destructive tells which file has the instruction"_test = [] {
+        using atlas::migrate::detail::is_destructive;
+        expect(is_destructive("-- why\r\n-- atlas: destructive \r\nDROP TABLE a;\r\n"));
+        expect(!is_destructive("-- atlas: no-transaction\nDROP TABLE a; -- atlas: destructive\n"));
+    };
+
+    "read_warnings gives the warning comments of every section"_test = [] {
+        using atlas::migrate::detail::read_warnings;
+        const auto warnings = read_warnings("-- atlas: destructive\r\n-- warning: one \r\nSELECT 1; -- warning: no\r\n"
+                                            "-- atlas: next\r\n-- why\r\n-- warning: two\r\nSELECT 2;\r\n");
+        expect(warnings == std::vector<std::string>{"-- warning: one", "-- warning: two"});
+        expect(read_warnings("SELECT 1;\n").empty());
+        // The text goes to a terminal, so a control character cannot stay as it is.
+        expect(read_warnings("-- warning: \x1b[2Jgone\nSELECT 1;\n") ==
+               std::vector<std::string>{"\"-- warning: \\x1B[2Jgone\""});
+    };
+
     "every step that is not written is reported"_test = [] {
         expect(eq(problems("-- atlas: todo\n-- Fill it.\nSELECT 1;\n-- atlas: next\nSELECT 2;\n-- atlas: todo \r\n"),
                   std::string{"line 1: a step is not written yet\nline 6: a step is not written yet\n"}));

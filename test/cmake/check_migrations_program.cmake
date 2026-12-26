@@ -1,5 +1,5 @@
 # Runs a program built with atlas_add_migrations() as a person does, with no server
-# available: make and check do not need one, and apply says that it is missing.
+# available: make and check do not need one, and the others say that it is missing.
 # ATLAS_NEXT_PROGRAM, if given, is the program after a change to the mapping.
 file(REMOVE_RECURSE "${ATLAS_MIGRATIONS_DIRECTORY}")
 
@@ -38,6 +38,10 @@ run("${ATLAS_PROGRAM}" 0 "match the mapping" check)
 run("${ATLAS_PROGRAM}" 0 "nothing was written" make again)
 expect_folders(0001_initial head)
 run("${ATLAS_PROGRAM}" 1 "Error while connecting to the database" apply)
+run("${ATLAS_PROGRAM}" 1 "Error while connecting to the database" plan)
+run("${ATLAS_PROGRAM}" 1 "Error while connecting to the database" status)
+run("${ATLAS_PROGRAM}" 1 "Error while connecting to the database" adopt 0001_initial)
+run("${ATLAS_PROGRAM}" 1 "is not in the directory" adopt 0002_later)
 run("${ATLAS_PROGRAM}" 2 "usage:" apply --lock-timeout soon)
 
 if(ATLAS_NEXT_PROGRAM)

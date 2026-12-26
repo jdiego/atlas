@@ -4,10 +4,10 @@
 
 #include "../../async/async_test_support.hpp"
 #include "migrations_directory.hpp"
+#include "server_test_support.hpp"
 #include "test_database.hpp"
 
 #include <chrono>
-#include <cstddef>
 #include <format>
 #include <future>
 #include <string>
@@ -20,46 +20,11 @@ namespace ut = boost::ut;
 
 namespace apply_server_fixture {
 
-using migrate_test::command_result;
-using migrate_test::expect_status;
-using migrate_test::migrations_directory;
-using migrate_test::test_database;
+using namespace migrate_test;
 
-using words = std::vector<std::string>;
-
-[[nodiscard]] auto apply_to(const std::string &conninfo, const migrations_directory &directory,
-                            const words &options = {}) -> command_result {
-    words arguments{"apply", "--database", conninfo};
-    arguments.append_range(options);
-    return directory.run(arguments, {});
-}
-
-[[nodiscard]] auto apply_to(const test_database &database, const migrations_directory &directory,
-                            const words &options = {}) -> command_result {
-    return apply_to(database.conninfo(), directory, options);
-}
-
-void expect_contains(const std::string &text, std::string_view part) {
-    ut::expect(text.contains(part)) << "no \"" << part << "\" in:\n" << text;
-}
-
-void expect_without(const std::string &text, std::string_view part) {
-    ut::expect(!text.contains(part)) << "\"" << part << "\" is in:\n" << text;
-}
-
-[[nodiscard]] auto occurrences(std::string_view text, std::string_view part) -> std::size_t {
-    std::size_t count = 0;
-    for (auto found = text.find(part); found != std::string_view::npos; found = text.find(part, found + 1)) {
-        ++count;
-    }
-    return count;
-}
-
-// Commands that later versions have are not suggested before they exist.
+// `--retry` does not exist yet, so no message suggests it.
 void expect_no_later_command(const std::string &text) {
-    expect_without(text, "adopt ");
     expect_without(text, "--retry");
-    expect_without(text, "status");
 }
 
 // apply fails, and names each of the parts.
@@ -73,31 +38,6 @@ auto expect_failure(const test_database &database, const migrations_directory &d
     expect_no_later_command(result.output + result.errors);
     return result;
 }
-
-// The rows of the history: "1|0001_initial|t\n", with whether each one finished.
-[[nodiscard]] auto history(const test_database &database) -> std::string {
-    return database.run("SELECT number, name, applied_at IS NOT NULL FROM public.atlas_migrations ORDER BY number");
-}
-
-[[nodiscard]] auto has_relation(const test_database &database, std::string_view name) -> bool {
-    return database.run(std::format("SELECT to_regclass('{}') IS NOT NULL", name)) == "t\n";
-}
-
-// Waits up to 4 seconds.
-template <typename Condition>
-[[nodiscard]] auto becomes_true(Condition condition) -> bool {
-    using namespace std::chrono_literals;
-    for (int attempt = 0; attempt < 200; ++attempt) {
-        if (condition()) {
-            return true;
-        }
-        std::this_thread::sleep_for(20ms);
-    }
-    return false;
-}
-
-constexpr std::string_view take_lock = "SELECT pg_advisory_lock(418565087603)";
-constexpr std::string_view give_lock = "SELECT pg_advisory_unlock(418565087603)";
 
 } // namespace apply_server_fixture
 
@@ -245,6 +185,8 @@ ut::suite<"migrate/apply: failures"> migrate_apply_failures_suite = [] {
         const auto result =
             expect_failure(database, directory,
                            {"0002_fill/up.sql", "section 2", "line 3", "it broke", "22012", "the detail", "the hint"});
+        // Only when the first one fails can it be that the tables were already there.
+        expect_without(result.errors, "adopt");
         expect_contains(result.output, "Applied 0001_initial\n");
         expect_without(result.output, "0002_fill");
         expect(eq(history(database), std::string{"1|0001_initial|t\n"}));
@@ -256,6 +198,16 @@ ut::suite<"migrate/apply: failures"> migrate_apply_failures_suite = [] {
         directory.write("0002_fill/up.sql", "INSERT INTO users VALUES (1);\n");
         expect_status(apply_to(database, directory), 0);
         expect(eq(history(database), std::string{"1|0001_initial|t\n2|0002_fill|t\n3|0003_more|t\n"}));
+    };
+
+    "when the first migration fails, the message mentions adopt"_test = [&] {
+        const test_database database{*server};
+        database.run("CREATE TABLE users (id bigint)");
+        migrations_directory directory;
+        directory.add("initial", "CREATE TABLE users (id bigint);\n");
+        directory.add("more", "SELECT 1;\n");
+        expect_failure(database, directory, {"0001_initial/up.sql", "42P07", "adopt <migration>"});
+        expect(eq(history(database), std::string{}));
     };
 
     "a file that controls the transaction is unfinished, and nothing runs after it"_test = [&] {
@@ -270,9 +222,10 @@ ut::suite<"migrate/apply: failures"> migrate_apply_failures_suite = [] {
             migrations_directory directory;
             directory.add("initial", std::string{up_sql} + "-- atlas: next\nCREATE TABLE later (id bigint);\n");
             directory.add("more", "CREATE TABLE more (id bigint);\n");
-            const auto result =
-                expect_failure(database, directory,
-                               {"0001_initial/up.sql", "section 1", "line 1", "may be partly changed", "unfinished"});
+            const auto result = expect_failure(database, directory,
+                                               {"0001_initial/up.sql", "section 1", "line 1", "may be partly changed",
+                                                "unfinished", "adopt 0001_initial"});
+            expect_without(result.errors, "adopt <migration>");
             expect(eq(result.errors.contains("division by zero"), up_sql.contains("1/0"))) << result.errors;
             expect(has_relation(database, "kept")) << up_sql;
             expect(!has_relation(database, "later")) << up_sql;
@@ -281,7 +234,8 @@ ut::suite<"migrate/apply: failures"> migrate_apply_failures_suite = [] {
             const auto rows = database.run("TABLE public.atlas_migrations");
             // Also when a person has corrected the file.
             directory.write("0001_initial/up.sql", "SELECT 1;\n");
-            const auto next = expect_failure(database, directory, {"0001_initial", "unfinished"});
+            const auto next = expect_failure(database, directory,
+                                             {"0001_initial", "unfinished", "cannot know", "adopt 0001_initial"});
             expect_without(next.errors, "differ");
             expect(!has_relation(database, "more"));
             expect(eq(database.run("TABLE public.atlas_migrations"), rows));
@@ -362,7 +316,7 @@ ut::suite<"migrate/apply: failures"> migrate_apply_failures_suite = [] {
                                  "CREATE CONSTRAINT TRIGGER leave AFTER INSERT ON a DEFERRABLE INITIALLY DEFERRED"
                                  " FOR EACH ROW EXECUTE FUNCTION leave();\n");
         directory.add("fill", "INSERT INTO a VALUES (1);\n");
-        expect_failure(database, directory, {"0002_fill", "committing", "not known", "public.atlas_migrations"});
+        expect_failure(database, directory, {"0002_fill", "committing", "not known", "status"});
     };
 
     "a statement that waits too long for a table fails, and runs the next time"_test = [&] {
@@ -505,7 +459,9 @@ ut::suite<"migrate/apply: history"> migrate_apply_history_suite = [] {
 
         // An unfinished one is still a problem, and so is a gap.
         database.run("UPDATE public.atlas_migrations SET applied_at = NULL WHERE number = 3");
-        expect_refused(database, directory, {"0003_three", "unfinished"});
+        expect_refused(database, directory, {"0003_three", "unfinished", "not in the directory"});
+        // adopt would refuse a migration that is not in the directory.
+        expect_without(apply_to(database, directory).errors, "adopt");
         database.run("DELETE FROM public.atlas_migrations WHERE number = 2");
         expect_refused(database, directory, {"0003_three", "2"});
     };
