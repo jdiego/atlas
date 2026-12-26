@@ -114,6 +114,36 @@ ut::suite<"postgres/codec"> codec_suite = [] {
         }
     };
 
+    "a timestamp outside the years 1 to 9999 is refused, not written"_test = [] {
+        using namespace std::chrono;
+        const sys_time<microseconds> first = sys_days{year{1} / January / day{1}};
+        const sys_time<microseconds> end = sys_days{year{10000} / January / day{1}};
+        // year holds 16 bits, so this one, 65536 years after 2026, would be written as 2026.
+        const sys_time<microseconds> wrapping = sys_days{year{2026} / July / day{1}} + days{23'936'533};
+        const std::pair<sys_time<microseconds>, bool> cases[] = {
+            {first, true}, {end - 1us, true}, {first - 1us, false}, {end, false}, {wrapping, false},
+        };
+
+        for (const auto &[input, is_written] : cases) {
+            // system_clock counts nanoseconds on libstdc++, which cannot hold any of these.
+            if (input < ceil<microseconds>(system_clock::time_point::min()) ||
+                input > floor<microseconds>(system_clock::time_point::max())) {
+                continue;
+            }
+            const auto count = input.time_since_epoch().count();
+            const auto encoded = atlas::encode_parameter(
+                system_clock::time_point{duration_cast<system_clock::duration>(input.time_since_epoch())});
+            expect(encoded.has_value() == is_written >> fatal) << count;
+            if (encoded) {
+                const auto decoded = atlas::decode_value<system_clock::time_point>(**encoded);
+                expect(decoded.has_value() >> fatal) << **encoded;
+                expect(floor<microseconds>(*decoded) == input) << **encoded;
+            } else {
+                expect(encoded.error().code == atlas::pg::errc::invalid_argument) << count;
+            }
+        }
+    };
+
     "a timestamp is read with every form of offset"_test = [] {
         using namespace std::chrono;
         const auto local = sys_days{year{1900} / January / day{1}};
