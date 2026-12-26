@@ -26,4 +26,20 @@ expect_rejected(described_generated_type "a generated column without a default_v
 expect_rejected(described_unregistered_reference "Entity is not registered in this storage.")
 expect_rejected(described_enum_codec_only "an enum with its own postgres_codec also needs its own pg_type")
 
+set(ATLAS_CASES_SOURCE "${CMAKE_CURRENT_LIST_DIR}/invalid-mapping/enum.cpp")
+set(unfixed_enum_message
+    "declare the underlying type of the enum, as in `enum status : int`, or specialize postgres_codec for it"
+)
+expect_accepted(supported_enums)
+expect_rejected(unfixed_enum_in_table_ddl "${unfixed_enum_message}")
+expect_rejected(unfixed_enum_in_schema_ddl "${unfixed_enum_message}")
+expect_rejected(unfixed_enum_in_describe "${unfixed_enum_message}")
+expect_rejected(unfixed_enum_in_filter "${unfixed_enum_message}")
+expect_rejected(unfixed_enum_in_assignment "${unfixed_enum_message}")
+expect_rejected(unfixed_enum_in_insert "${unfixed_enum_message}")
+expect_rejected(unfixed_enum_in_result "${unfixed_enum_message}")
+expect_rejected(unfixed_optional_enum "${unfixed_enum_message}")
+expect_rejected(unfixed_enum_with_only_a_type "${unfixed_enum_message}")
+expect_rejected(unfixed_enum_with_only_a_type_in_describe "${unfixed_enum_message}")
+
 report_cases()

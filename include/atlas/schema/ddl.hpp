@@ -127,8 +127,11 @@ inline constexpr bool is_identity_compatible =
 // underlying integer, which the codec may not write.
 template <typename T>
 [[nodiscard]] consteval auto has_matching_enum_codec() -> bool {
-    if constexpr (requires { typename pg_type<T>::underlying_type; }) {
-        return requires { typename postgres_codec<T>::underlying_type; };
+    if constexpr (std::is_enum_v<T>) {
+        // Names the codec even for an enum with its own pg_type, because the codec
+        // refuses an enum without a fixed underlying type.
+        constexpr bool has_default_codec = requires { typename postgres_codec<T>::underlying_type; };
+        return has_default_codec || !requires { typename pg_type<T>::underlying_type; };
     } else {
         return true;
     }

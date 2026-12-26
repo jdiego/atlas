@@ -18,6 +18,7 @@ namespace ut = boost::ut;
 namespace codec_fixture {
 
 enum class Status : std::int16_t { pending = 1, done = 2 };
+enum Priority : unsigned int { low = 1, high = 4000000000 };
 
 struct Email {
     std::string value;
@@ -252,6 +253,17 @@ ut::suite<"postgres/codec"> codec_suite = [] {
         expect(decoded.has_value() >> fatal);
         expect(*decoded == codec_fixture::Status::pending);
         expect(!atlas::decode_value<codec_fixture::Status>("pending").has_value());
+    };
+
+    "an unscoped enum with a fixed type round trips over its whole range"_test = [] {
+        const auto encoded = atlas::encode_parameter(codec_fixture::high);
+        expect(encoded.has_value() >> fatal);
+        expect(**encoded == "4000000000");
+
+        const auto decoded = atlas::decode_value<codec_fixture::Priority>("77");
+        expect(decoded.has_value() >> fatal);
+        expect(static_cast<unsigned int>(*decoded) == 77_u);
+        expect(!atlas::decode_value<codec_fixture::Priority>("-1").has_value());
     };
 
     "a user codec also serves the optional form of its type"_test = [] {

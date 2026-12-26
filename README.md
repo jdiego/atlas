@@ -719,6 +719,15 @@ struct atlas::postgres_codec<Email> {
 
 Atlas stores an enum as its underlying integer, both in queries and in the columns it generates. This default is permanent: a new version of Atlas does not change what your stored data means. An enum is stored another way, such as text, only when you ask for it, with your own `postgres_codec` and `pg_type`.
 
+The underlying type must be part of the declaration, as in `enum class Status` or `enum Status : int`. An enum without one, such as `enum Status { pending, active }`, does not compile in a query, in generated DDL or in migrations, unless it has its own `postgres_codec`. If you already store such an enum, choose the type that keeps your column as it is:
+
+| Column today | Declaration that keeps it |
+|---|---|
+| `BIGINT` | `enum Status : unsigned int` |
+| `INTEGER` | `enum Status : int` |
+
+When every value fits in 32 bits, such an enum had a `BIGINT` column if no enumerator is negative, and an `INTEGER` column if one is.
+
 Give every enumerator an explicit value:
 
 ```cpp
