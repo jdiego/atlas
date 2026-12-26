@@ -122,24 +122,6 @@ async_connection::async_connection(async_connection &&other) noexcept
 }
 
 async_connection &async_connection::operator=(async_connection &&other) noexcept {
-    /*
-     * Move-assigns another async_connection, cleaning up the current one first.
-     *
-     * Key types involved:
-     *   - asio::posix::stream_descriptor: move-only; owns the fd unless released
-     *
-     * Preconditions:
-     *   - No coroutine is suspended on conn_fd_ (caller must cancel first).
-     *
-     * Postconditions:
-     *   - this->pg_conn_ == former other.pg_conn_; other.pg_conn_ == nullptr.
-     *   - Old pg_conn_ (if any) is PQfinish'd after conn_fd_.release().
-     *
-     * Pitfalls:
-     *   - Must call conn_fd_.release() BEFORE PQfinish. PQfinish closes the socket fd
-     *     that conn_fd_ still holds. Closing while conn_fd_ owns it causes double-close (UB).
-     *
-     */
     if (this == &other)
         return *this;
     this->cleanup();
@@ -156,21 +138,6 @@ async_connection &async_connection::operator=(async_connection &&other) noexcept
 // ── Destructor ─────────────────────────────────────────────────────────────
 
 async_connection::~async_connection() {
-    /*
-     * Cleanly destroys the connection by releasing the Asio fd handle
-     * before letting libpq close the socket.
-     *
-     * Preconditions:
-     *   - No coroutine is currently suspended waiting on conn_fd_.
-     *
-     * Postconditions:
-     *   - pg_conn_ resources are freed; socket fd is closed exactly once (by PQfinish).
-     *
-     * Pitfalls:
-     *   - Skipping conn_fd_.release() before PQfinish causes double-close: Asio's
-     *     stream_descriptor destructor calls close(fd) after PQfinish already did.
-     *
-     */
     this->cleanup();
 }
 
@@ -631,49 +598,6 @@ std::chrono::milliseconds async_connection::cleanup_budget() const noexcept {
 // ── Internal result wrapping ───────────────────────────────────────────────
 
 pg_expected<pg::result> async_connection::wrap_result(PGresult *raw) {
-    /*
-     * IMPLEMENTATION GUIDE:
-     *
-     * What this does:
-     *   Converts a raw PGresult* into expected<result, error>, taking ownership
-     *   of the pointer and handling all ExecStatusType codes.
-     *
-     * Step 1 — If raw == nullptr:
-     *             return std::unexpected(pg::error{pg::errc::unknown, "null result"});
-     * Step 2 — ExecStatusType status = PQresultStatus(raw).
-     * Step 3 — If status == PGRES_COMMAND_OK || status == PGRES_TUPLES_OK:
-     *             Construct pg::result using the detail::result_handle_adopter pattern
-     *             (or whatever internal construction mechanism Phase 1 exposes).
-     *             Return the result wrapped in expected.
-     * Step 4 — Otherwise (error status):
-     *             const char* sqlstate = PQresultErrorField(raw, PG_DIAG_SQLSTATE);
-     *             std::string msg      = PQresultErrorMessage(raw);
-     *             PQclear(raw);
-     *             pg::errc code = sqlstate
-     *                 ? pg::sqlstate_to_errc(sqlstate)
-     *                 : pg::errc::unknown;
-     *             return std::unexpected(pg::error{code, std::move(msg), sqlstate ? sqlstate : ""});
-     *
-     * Key types involved:
-     *   - ExecStatusType: PGRES_COMMAND_OK, PGRES_TUPLES_OK, PGRES_FATAL_ERROR, etc.
-     *   - pg::sqlstate_to_errc: maps SQLSTATE string to pg::errc (atlas/pg/error.hpp)
-     *   - pg::detail::result_handle_adopter: internal friend for result construction
-     *
-     * Preconditions:
-     *   - Caller does NOT call PQclear(raw); this function takes ownership.
-     *
-     * Postconditions:
-     *   - raw has been consumed: wrapped in result on success, PQclear'd on error.
-     *
-     * Pitfalls:
-     *   - PGRES_EMPTY_QUERY means no query was sent (not necessarily a fatal error).
-     *   - PGRES_NONFATAL_ERROR is a warning; treat as success or log and skip.
-     *   - Must PQclear(raw) in all error paths to avoid memory leaks.
-     *
-     * Hint:
-     *   pg::detail::make_result_error() builds the error shared with pg::connection.
-     *   pg::detail::result_handle_adopter is declared as a friend of pg::result.
-     */
     if (raw == nullptr) {
         return std::unexpected(pg::error{"null result", pg::errc::unknown});
     }

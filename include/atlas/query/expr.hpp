@@ -120,33 +120,6 @@ struct literal {
 template <typename T>
 literal(T) -> literal<std::remove_cvref_t<T>>;
 
-// literal_operand_t<V>: canonical alias used in factory return types.
-// Strips cv-refs so the stored type is always a plain value type.
-template <typename V>
-using literal_operand_t = literal<std::remove_cvref_t<V>>;
-
-
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
-
-namespace detail {
-
-// Maps a raw pointer-to-member type MPtr to the corresponding column_ref type.
-// Used by normalize_select_col and the select() factory.
-template <typename MPtr>
-struct member_to_col_ref;
-
-template <typename Entity, typename T>
-struct member_to_col_ref<T Entity::*> {
-    using type = column_ref<Entity, T>;
-};
-
-template <typename MPtr>
-using member_to_col_ref_t = typename member_to_col_ref<MPtr>::type;
-
-} // namespace detail
-
 // ---------------------------------------------------------------------------
 // Concepts
 // ---------------------------------------------------------------------------
@@ -176,21 +149,9 @@ concept is_literal = detail::is_literal_impl<std::remove_cvref_t<T>>::value;
 // Factory: col()
 // ---------------------------------------------------------------------------
 
+// Names a mapped column. Predicates accept this or a raw member pointer.
 template <typename Entity, typename T>
 constexpr auto col(T Entity::*ptr) -> column_ref<Entity, T> {
-    /*
-     * Wraps a raw pointer-to-member as a column_ref node.
-     *
-     * This is the semantic DSL entry point for referring to a mapped column.
-     * It also keeps call sites uniform when predicate builders accept either
-     * raw member pointers or already-normalised column_ref nodes.
-     *
-     * Preconditions:
-     *   - ptr is a valid pointer-to-member (possibly null, though typically not).
-     *
-     * Postconditions:
-     *   - Returned column_ref::ptr == ptr.
-     */
     return column_ref<Entity, T>{ptr};
 }
 
@@ -228,28 +189,9 @@ constexpr auto col(T Entity::*ptr) -> column_ref<Entity, T, detail::source_tag_t
 // Factory: lit()
 // ---------------------------------------------------------------------------
 
+// Copies or moves v into the node. A reference is never stored.
 template <typename T>
 constexpr auto lit(T &&v) -> literal<std::remove_cvref_t<T>> {
-    /*
-     * Wraps an lvalue or rvalue as a literal node, stripping cv/ref qualifiers
-     * so the stored type is always a plain owning value type.
-     *
-     * This is the preferred semantic helper for SQL parameter nodes, even
-     * though direct construction via CTAD is also supported.
-     *
-     * Key types involved:
-     *   - literal<T>: the value-holding node that becomes "$N" at runtime.
-     *   - std::remove_cvref_t<T>: ensures the stored type is unqualified.
-     *
-     * Preconditions:
-     *   - T must be copy- or move-constructible.
-     *
-     * Postconditions:
-     *   - Returned literal::value is a copy or move of v.
-     *
-     * Pitfalls:
-     *   - Do not store references here; always normalise to an owning value.
-     */
     return literal<std::remove_cvref_t<T>>{std::forward<T>(v)};
 }
 

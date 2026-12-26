@@ -59,9 +59,12 @@ public:
     async_connection(const async_connection &) = delete;
     async_connection &operator=(const async_connection &) = delete;
     async_connection(async_connection &&) noexcept;
+    // Closes the connection it replaces. No coroutine may be suspended on that one:
+    // cancel it first.
     async_connection &operator=(async_connection &&) noexcept;
 
-    // Releases the stream_descriptor fd before calling PQfinish.
+    // Releases the stream_descriptor fd before calling PQfinish. No coroutine may be
+    // suspended on the connection.
     ~async_connection();
 
     // Enqueues a parameterised query without blocking using PQsendQueryParams.

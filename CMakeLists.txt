@@ -97,18 +97,6 @@ CPMAddPackage("gh:TheLartians/Format.cmake@1.8.1")
 # PackageProject.cmake will be used to make our target installable
 include(cmake/PackageProject.cmake)
 
-# Collect the built libraries and include directories
-# A semicolon separated list of the project's dependencies
-set(${PROJECT_NAME}_DEPENDENCIES "")
-
-CPMAddPackage(
-    NAME spdlog
-    GITHUB_REPOSITORY gabime/spdlog
-    VERSION 1.15.0
-    OPTIONS "SPDLOG_INSTALL YES" "SPDLOG_USE_STD_FORMAT YES"
-)
-list(APPEND ${PROJECT_NAME}_DEPENDENCIES "spdlog 1.15.0")
-
 find_package(Boost QUIET CONFIG)
 if(TARGET Boost::headers AND NOT TARGET Boost::boost)
     add_library(Boost::boost INTERFACE IMPORTED)
@@ -217,67 +205,44 @@ if(${PROJECT_NAME_UPPERCASE}_BUILD_HEADERS_ONLY)
         "${PROJECT_NAME} cannot be built as a header-only library. "
         "The PostgreSQL client API uses PIMPL and links libpq as a private implementation dependency."
     )
-    add_library(${PROJECT_NAME_LOWERCASE} INTERFACE)
-    target_compile_features(${PROJECT_NAME_LOWERCASE} INTERFACE cxx_std_26)
-    target_link_libraries(
-        ${PROJECT_NAME_LOWERCASE}
-        INTERFACE Boost::boost
-    )
-
-    target_sources(
-        ${PROJECT_NAME_LOWERCASE}
-        INTERFACE FILE_SET public_headers
-        TYPE HEADERS BASE_DIRS
-            ${CMAKE_CURRENT_SOURCE_DIR}/include
-            ${CMAKE_CURRENT_BINARY_DIR}
-        FILES
-            ${headers}
-            ${CMAKE_CURRENT_BINARY_DIR}/${VERSION_HEADER_LOCATION}
-    )
-
-    target_compile_options(
-        ${PROJECT_NAME_LOWERCASE}
-        INTERFACE "$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/permissive->"
-    )
-else()
-    add_library(${PROJECT_NAME_LOWERCASE})
-    target_compile_features(${PROJECT_NAME_LOWERCASE} PUBLIC cxx_std_26)
-    verbose_message("Added all header and implementation files.\n")
-
-    target_sources(
-        ${PROJECT_NAME_LOWERCASE}
-        PRIVATE ${sources}
-        PUBLIC FILE_SET public_headers
-        TYPE HEADERS BASE_DIRS
-            ${CMAKE_CURRENT_SOURCE_DIR}/include
-            ${CMAKE_CURRENT_BINARY_DIR}
-        FILES
-            ${headers}
-            ${CMAKE_CURRENT_BINARY_DIR}/${VERSION_HEADER_LOCATION}
-    )
-
-    target_include_directories(
-        ${PROJECT_NAME_LOWERCASE}
-        PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/src
-    )
-
-    target_compile_options(
-        ${PROJECT_NAME_LOWERCASE}
-        PUBLIC "$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/permissive->"
-    )
-
-    find_package(Threads REQUIRED)
-    target_link_libraries(
-        ${PROJECT_NAME_LOWERCASE}
-        PUBLIC
-            Boost::boost
-        PRIVATE
-            PkgConfig::ATLAS_LIBPQ
-            Threads::Threads
-            spdlog::spdlog
-    )
 endif()
+
+add_library(${PROJECT_NAME_LOWERCASE})
+target_compile_features(${PROJECT_NAME_LOWERCASE} PUBLIC cxx_std_26)
+verbose_message("Added all header and implementation files.\n")
+
+target_sources(
+    ${PROJECT_NAME_LOWERCASE}
+    PRIVATE ${sources}
+    PUBLIC FILE_SET public_headers
+    TYPE HEADERS BASE_DIRS
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_BINARY_DIR}
+    FILES
+        ${headers}
+        ${CMAKE_CURRENT_BINARY_DIR}/${VERSION_HEADER_LOCATION}
+)
+
+target_include_directories(
+    ${PROJECT_NAME_LOWERCASE}
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_compile_options(
+    ${PROJECT_NAME_LOWERCASE}
+    PUBLIC "$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/permissive->"
+)
+
+find_package(Threads REQUIRED)
+target_link_libraries(
+    ${PROJECT_NAME_LOWERCASE}
+    PUBLIC
+        Boost::boost
+    PRIVATE
+        PkgConfig::ATLAS_LIBPQ
+        Threads::Threads
+)
 
 # ---- Create the migrations library: atlas::migrate ----
 set(MIGRATE_TARGET ${PROJECT_NAME_LOWERCASE}_migrate)
@@ -331,8 +296,6 @@ packageProject(
     # `AnyNewerVersion|SameMajorVersion|SameMinorVersion|ExactVersion`
     COMPATIBILITY SameMajorVersion
     RUNTIME_DESTINATION /
-    # semicolon separated list of the project's dependencies
-    DEPENDENCIES "${${PROJECT_NAME}_DEPENDENCIES}"
     HEADER_SETS public_headers
 )
 
@@ -366,21 +329,13 @@ install(
 ##############################################################################
 if(PROJECT_IS_TOP_LEVEL)
     if(${PROJECT_NAME_UPPERCASE}_ENABLE_TESTING)
-        if(${PROJECT_NAME_UPPERCASE}_BUILD_HEADERS_ONLY)
-            message(STATUS "Skipping unit tests for ${PROJECT_NAME} (header-only mode).\n")
-        else()
-            message(STATUS "Building unit tests for ${PROJECT_NAME}.\n")
-            enable_testing()
-            add_subdirectory(test)
-        endif()
+        message(STATUS "Building unit tests for ${PROJECT_NAME}.\n")
+        enable_testing()
+        add_subdirectory(test)
     endif()
 
     if(${PROJECT_NAME_UPPERCASE}_ENABLE_STANDALONE)
-        if(${PROJECT_NAME_UPPERCASE}_BUILD_HEADERS_ONLY)
-            message(STATUS "Skipping standalone app for ${PROJECT_NAME} (header-only mode).\n")
-        else()
-            add_subdirectory(standalone)
-        endif()
+        add_subdirectory(standalone)
     endif()
 
     if(${PROJECT_NAME_UPPERCASE}_ENABLE_BENCHMARKS)

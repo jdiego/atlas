@@ -26,13 +26,6 @@ if(NOT TARGET Boost::boost)
   endif()
 endif()
 
-string(REGEX MATCHALL "[^;]+" SEPARATE_DEPENDENCIES "@PROJECT_DEPENDENCIES@")
-
-foreach(dependency ${SEPARATE_DEPENDENCIES})
-  string(REPLACE " " ";" args "${dependency}")
-  find_dependency(${args})
-endforeach()
-
 find_dependency(Threads)
 find_dependency(PkgConfig)
 

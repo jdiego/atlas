@@ -346,17 +346,6 @@ template <typename Entity, typename T, typename V>
 
 template <typename Entity, typename T>
 constexpr auto is_null(T Entity::*col) -> is_null_expr<column_ref<Entity, T>> {
-    /*
-     * What this function does:
-     *   Builds an is_null_expr node representing "col IS NULL".
-     *
-     * Preconditions:
-     *   - col is a valid member pointer.
-     *
-     * Postconditions:
-     *   - No parameter placeholder is emitted; IS NULL takes no bound value.
-     *
-     */
     return {atlas::col(col)};
 }
 
@@ -371,11 +360,6 @@ constexpr auto is_null(column_ref<E, T, Tag> col) -> is_null_expr<column_ref<E, 
 
 template <typename Entity, typename T>
 constexpr auto is_not_null(T Entity::*col) -> is_not_null_expr<column_ref<Entity, T>> {
-    /*
-     * What this function does:
-     *   Builds an is_not_null_expr node representing "col IS NOT NULL".
-     *
-     */
     return {atlas::col(col)};
 }
 
@@ -388,27 +372,12 @@ constexpr auto is_not_null(column_ref<Entity, T, Tag> col) -> is_not_null_expr<c
 // Factory: in
 // ---------------------------------------------------------------------------
 
+// Renders "col = ANY($1)". The values are sent as one array parameter, so the
+// SQL is the same whatever their number. The node owns a copy of them, or the
+// moved vector. An empty container matches no row.
 template <typename Entity, typename T, typename Container>
     requires detail::iterable_of<std::remove_cvref_t<Container>, T>
 [[nodiscard]] constexpr auto in(T Entity::*col, Container &&vals) -> in_expr<column_ref<Entity, T>, detail::owned_values_t<T, Container>> {
-    /*
-     * What this function does:
-     *   Builds an in_expr node representing "col = ANY($1)".
-     *
-     * Key types involved:
-     *   - Container: e.g. std::vector<int32_t>; sent as one array
-     *     parameter, so the SQL is the same whatever its length.
-     *
-     * Preconditions:
-     *   - Container must be range-iterable, with elements that can be
-     *     compared with the column.
-     *
-     * Postconditions:
-     *   - in_expr::values owns a copy of the elements, or the moved vector.
-     *
-     *   - An empty container matches no row.
-     *
-     */
     return {atlas::col(col), detail::own_values<T>(std::forward<Container>(vals))};
 }
 
@@ -425,21 +394,6 @@ template <typename E, typename T, typename Tag, typename Container>
 template <typename L, typename R>
     requires is_predicate<L> && is_predicate<R>
 constexpr auto and_(L &&lhs, R &&rhs) -> and_expr<std::remove_cvref_t<L>, std::remove_cvref_t<R>> {
-    /*
-     * What this function does:
-     *   Combines two predicate nodes into an and_expr, producing
-     *   "(lhs AND rhs)" when serialised.
-     *
-     * Key types involved:
-     *   - L, R: any two types satisfying is_predicate.
-     *
-     * Preconditions:
-     *   - Both l and r must be valid predicate AST nodes.
-     *
-     * Postconditions:
-     *   - and_expr::lhs and ::rhs hold copies (or moves) of l and r.
-     *
-     */
     return {std::forward<L>(lhs), std::forward<R>(rhs)};
 }
 
@@ -450,11 +404,6 @@ constexpr auto and_(L &&lhs, R &&rhs) -> and_expr<std::remove_cvref_t<L>, std::r
 template <typename L, typename R>
     requires is_predicate<L> && is_predicate<R>
 constexpr auto or_(L &&lhs, R &&rhs) -> or_expr<std::remove_cvref_t<L>, std::remove_cvref_t<R>> {
-    /*
-     * What this function does:
-     *   Combines two predicate nodes into an or_expr, producing
-     *   "(lhs OR rhs)" when serialised.
-     */
     return {std::forward<L>(lhs), std::forward<R>(rhs)};
 }
 
@@ -465,12 +414,6 @@ constexpr auto or_(L &&lhs, R &&rhs) -> or_expr<std::remove_cvref_t<L>, std::rem
 template <typename P>
     requires is_predicate<P>
 constexpr auto not_(P &&predicate) -> not_expr<std::remove_cvref_t<P>> {
-    /*
-     * What this function does:
-     *   Wraps a predicate in a not_expr, producing "NOT (inner)" when
-     *   serialised.
-     *
-     */
     return {std::forward<P>(predicate)};
 }
 
