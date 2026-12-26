@@ -8,7 +8,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <sys/poll.h>
 #include <utility>
 
 namespace ut = boost::ut;
@@ -23,18 +22,6 @@ auto test_conninfo() -> std::optional<std::string> {
         return std::nullopt;
     }
     return std::string{val};
-}
-
-// Wait for the connection socket to become readable or writable based on
-// poll_state. Returns false on timeout (5 s) or poll error.
-auto wait_for_socket(int fd, poll_state state) -> bool {
-    if (state == poll_state::active || fd < 0) {
-        return true;
-    }
-    struct pollfd pfd{};
-    pfd.fd = fd;
-    pfd.events = (state == poll_state::reading) ? POLLIN : POLLOUT;
-    return ::poll(&pfd, 1, 5000) > 0;
 }
 
 } // namespace
@@ -56,19 +43,9 @@ ut::suite<"connection/unit/default_state"> default_state_suite = [] {
         expect(conn.status() == connection_status::bad);
     };
 
-    "default-constructed is_busy returns false"_test = [] {
-        connection conn{};
-        expect(!conn.is_busy());
-    };
-
     "default-constructed backend_pid returns 0"_test = [] {
         connection conn{};
         expect(conn.backend_pid() == 0);
-    };
-
-    "default-constructed socket_fd returns -1"_test = [] {
-        connection conn{};
-        expect(conn.socket_fd() == -1);
     };
 };
 
@@ -104,28 +81,6 @@ ut::suite<"connection/unit/null_handle_errors"> null_handle_suite = [] {
         expect(r.error().code == errc::invalid_state);
     };
 
-    "send_query_params on null handle returns invalid_state"_test = [] {
-        connection conn{};
-        std::array<text_param, 0> params{};
-        auto r = conn.send_query_params("SELECT 1", params);
-        expect(!r);
-        expect(r.error().code == errc::invalid_state);
-    };
-
-    "flush on null handle returns invalid_state"_test = [] {
-        connection conn{};
-        auto r = conn.flush();
-        expect(!r);
-        expect(r.error().code == errc::invalid_state);
-    };
-
-    "consume_input on null handle returns invalid_state"_test = [] {
-        connection conn{};
-        auto r = conn.consume_input();
-        expect(!r);
-        expect(r.error().code == errc::invalid_state);
-    };
-
     "next_result on null handle returns invalid_state"_test = [] {
         connection conn{};
         auto r = conn.next_result();
@@ -139,27 +94,6 @@ ut::suite<"connection/unit/null_handle_errors"> null_handle_suite = [] {
         expect(!r);
         expect(r.error().code == errc::invalid_state);
     };
-
-    "reset_start on null handle returns invalid_state"_test = [] {
-        connection conn{};
-        auto r = conn.reset_start();
-        expect(!r);
-        expect(r.error().code == errc::invalid_state);
-    };
-
-    "poll_connect on null handle returns invalid_state"_test = [] {
-        connection conn{};
-        auto r = conn.poll_connect();
-        expect(!r);
-        expect(r.error().code == errc::invalid_state);
-    };
-
-    "poll_reset on null handle returns invalid_state"_test = [] {
-        connection conn{};
-        auto r = conn.poll_reset();
-        expect(!r);
-        expect(r.error().code == errc::invalid_state);
-    };
 };
 
 ut::suite<"connection/unit/validation"> validation_suite = [] {
@@ -168,13 +102,6 @@ ut::suite<"connection/unit/validation"> validation_suite = [] {
     "connect with NUL byte in conninfo returns invalid_argument"_test = [] {
         constexpr std::string_view bad{"host=loc\0alhost", 15};
         auto r = connection::connect(bad);
-        expect(!r);
-        expect(r.error().code == errc::invalid_argument);
-    };
-
-    "connect_start with NUL byte in conninfo returns invalid_argument"_test = [] {
-        constexpr std::string_view bad{"host=loc\0alhost", 15};
-        auto r = connection::connect_start(bad);
         expect(!r);
         expect(r.error().code == errc::invalid_argument);
     };
@@ -237,33 +164,13 @@ ut::suite<"connection/integration/connect"> connect_suite = [] {
         expect(conn->status() == connection_status::ok);
     };
 
-    "connect sets valid backend_pid and socket_fd"_test = [] {
+    "connect sets a valid backend_pid"_test = [] {
         auto ci = test_conninfo();
         if (!ci) return;
 
         auto conn = connection::connect(*ci);
         expect(conn.has_value() >> fatal);
         expect(conn->backend_pid() != 0);
-        expect(conn->socket_fd() >= 0);
-    };
-
-    "connect_start and poll_connect reaches ready state"_test = [] {
-        auto ci = test_conninfo();
-        if (!ci) return;
-
-        auto conn = connection::connect_start(*ci);
-        expect(conn.has_value() >> fatal);
-
-        auto state = poll_state::writing;
-        while (state != poll_state::ready) {
-            expect(wait_for_socket(conn->socket_fd(), state) >> fatal);
-            auto poll = conn->poll_connect();
-            expect(poll.has_value() >> fatal);
-            state = *poll;
-        }
-
-        expect(state == poll_state::ready);
-        expect(conn->is_alive());
     };
 
     "move-constructed from live connection preserves state"_test = [] {
@@ -555,34 +462,19 @@ ut::suite<"connection/integration/exec_params"> exec_params_suite = [] {
     };
 };
 
-ut::suite<"connection/integration/async"> async_suite = [] {
+ut::suite<"connection/integration/send_query"> send_query_suite = [] {
     using namespace ut;
 
+    // The last result of a query, once there are no more.
     auto drain_results = [](connection &conn) -> std::optional<result> {
-        for (;;) {
-            auto f = conn.flush();
-            if (!f.has_value() || !*f) break;
-        }
-
         std::optional<result> got;
-        for (;;) {
-            if (!conn.consume_input().has_value()) break;
-            if (conn.is_busy()) continue;
-
+        while (true) {
             auto res = conn.next_result();
-            if (!res.has_value() || !res->has_value()) break;
+            if (!res.has_value() || !res->has_value()) {
+                return got;
+            }
             got = std::move(res->value());
         }
-        return got;
-    };
-
-    "is_busy returns false on idle connection"_test = [] {
-        auto ci = test_conninfo();
-        if (!ci) return;
-
-        auto conn = connection::connect(*ci);
-        expect(conn.has_value() >> fatal);
-        expect(!conn->is_busy());
     };
 
     "send_query and next_result returns expected value"_test = [&drain_results] {
@@ -599,19 +491,20 @@ ut::suite<"connection/integration/async"> async_suite = [] {
         expect(got->get(0, 0)->value() == "42"sv);
     };
 
-    "send_query_params and next_result returns expected value"_test = [&drain_results] {
+    "next_result sends the part of a long query that did not fit in the socket"_test = [&drain_results] {
         auto ci = test_conninfo();
         if (!ci) return;
 
         auto conn = connection::connect(*ci);
         expect(conn.has_value() >> fatal);
 
-        std::array<text_param, 1> params{std::string_view{"99"}};
-        expect(conn->send_query_params("SELECT ($1::int * 2)::text", params).has_value() >> fatal);
+        constexpr std::size_t length = 16'000'000;
+        const auto sql = "SELECT length('" + std::string(length, 'x') + "')";
+        expect(conn->send_query(sql).has_value() >> fatal);
 
         auto got = drain_results(*conn);
         expect(got.has_value() >> fatal);
-        expect(got->get(0, 0)->value() == "198"sv);
+        expect(got->get(0, 0)->value() == std::to_string(length));
     };
 
     "send_query with NUL byte in SQL returns invalid_argument"_test = [] {
@@ -762,26 +655,5 @@ ut::suite<"connection/integration/reset"> reset_suite = [] {
         auto r = conn->exec("SELECT 1");
         expect(r.has_value() >> fatal);
         expect(r->get(0, 0)->value() == "1"sv);
-    };
-
-    "reset_start and poll_reset reaches ready state"_test = [] {
-        auto ci = test_conninfo();
-        if (!ci) return;
-
-        auto conn = connection::connect(*ci);
-        expect(conn.has_value() >> fatal);
-
-        expect(conn->reset_start().has_value() >> fatal);
-
-        auto state = poll_state::writing;
-        while (state != poll_state::ready) {
-            expect(wait_for_socket(conn->socket_fd(), state) >> fatal);
-            auto poll = conn->poll_reset();
-            expect(poll.has_value() >> fatal);
-            state = *poll;
-        }
-
-        expect(state == poll_state::ready);
-        expect(conn->is_alive());
     };
 };

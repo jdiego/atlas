@@ -259,33 +259,6 @@ auto connection::connect(std::string_view conninfo) -> std::expected<connection,
     return connection{std::move(impl)};
 }
 
-auto connection::connect_start(std::string_view conninfo) -> std::expected<connection, error> {
-    auto copied_conninfo = copy_c_string_argument(conninfo, "connection string");
-    if (!copied_conninfo) {
-        return std::unexpected(std::move(copied_conninfo.error()));
-    }
-
-    detail::connection_handle handle{PQconnectStart(copied_conninfo->c_str())};
-    if (handle == nullptr) {
-        return std::unexpected(
-            make_error("PQconnectStart returned a null connection handle", errc::connection_failure));
-    }
-
-    if (PQstatus(handle.get()) == CONNECTION_BAD) {
-        return std::unexpected(make_connection_error(handle.get()));
-    }
-
-    auto impl = std::make_unique<connection::impl>(std::move(handle));
-    if (map_connection_status(PQstatus(impl->handle.get())) == connection_status::ok) {
-        auto nonblocking = impl->ensure_nonblocking();
-        if (!nonblocking) {
-            return std::unexpected(std::move(nonblocking.error()));
-        }
-    }
-
-    return connection{std::move(impl)};
-}
-
 auto connection::is_valid_conninfo(std::string_view conninfo) -> bool {
     const auto copied_conninfo = copy_c_string_argument(conninfo, "connection string");
     if (!copied_conninfo) {
@@ -295,37 +268,6 @@ auto connection::is_valid_conninfo(std::string_view conninfo) -> bool {
     const std::unique_ptr<PQconninfoOption, decltype(&PQconninfoFree)> options{
         PQconninfoParse(copied_conninfo->c_str(), nullptr), &PQconninfoFree};
     return options != nullptr;
-}
-
-auto connection::poll_connect() -> std::expected<poll_state, error> {
-    if (impl_ == nullptr) {
-        return std::unexpected(make_handle_error("connection"));
-    }
-
-    auto handle = impl_->ensure_handle();
-    if (!handle) {
-        return std::unexpected(std::move(handle.error()));
-    }
-
-    switch (PQconnectPoll(*handle)) {
-    case PGRES_POLLING_READING:
-        return poll_state::reading;
-    case PGRES_POLLING_WRITING:
-        return poll_state::writing;
-    case PGRES_POLLING_ACTIVE:
-        return poll_state::active;
-    case PGRES_POLLING_OK: {
-        auto nonblocking = impl_->ensure_nonblocking();
-        if (!nonblocking) {
-            return std::unexpected(std::move(nonblocking.error()));
-        }
-        return poll_state::ready;
-    }
-    case PGRES_POLLING_FAILED:
-        return std::unexpected(make_connection_error(*handle));
-    }
-
-    return std::unexpected(make_connection_error(*handle, "libpq returned an unknown poll state"));
 }
 
 auto connection::exec(std::string_view sql) -> std::expected<result, error> {
@@ -422,87 +364,6 @@ auto connection::send_query(std::string_view sql) -> std::expected<void, error> 
     return {};
 }
 
-auto connection::send_query_params(std::string_view sql, text_parameters params) -> std::expected<void, error> {
-    if (impl_ == nullptr) {
-        return std::unexpected(make_handle_error("connection"));
-    }
-
-    auto handle = impl_->ensure_open();
-    if (!handle) {
-        return std::unexpected(std::move(handle.error()));
-    }
-
-    auto nonblocking = impl_->ensure_nonblocking();
-    if (!nonblocking) {
-        return std::unexpected(std::move(nonblocking.error()));
-    }
-
-    auto copied_sql = copy_c_string_argument(sql, "SQL command");
-    if (!copied_sql) {
-        return std::unexpected(std::move(copied_sql.error()));
-    }
-
-    auto prepared = prepare_params(params);
-    if (!prepared) {
-        return std::unexpected(std::move(prepared.error()));
-    }
-
-    const auto *values = prepared->raw_values.empty() ? nullptr : prepared->raw_values.data();
-    if (PQsendQueryParams(*handle, copied_sql->c_str(), prepared->count, nullptr, values, nullptr, nullptr, 0) != 1) {
-        return std::unexpected(make_connection_error(*handle, "failed to dispatch parameterized query"));
-    }
-
-    return {};
-}
-
-auto connection::flush() -> std::expected<bool, error> {
-    if (impl_ == nullptr) {
-        return std::unexpected(make_handle_error("connection"));
-    }
-
-    auto handle = impl_->ensure_open();
-    if (!handle) {
-        return std::unexpected(std::move(handle.error()));
-    }
-
-    auto nonblocking = impl_->ensure_nonblocking();
-    if (!nonblocking) {
-        return std::unexpected(std::move(nonblocking.error()));
-    }
-
-    const auto status_value = PQflush(*handle);
-    if (status_value == 0) {
-        return false;
-    }
-    if (status_value == 1) {
-        return true;
-    }
-
-    return std::unexpected(make_connection_error(*handle, "failed to flush libpq output"));
-}
-
-auto connection::consume_input() -> std::expected<void, error> {
-    if (impl_ == nullptr) {
-        return std::unexpected(make_handle_error("connection"));
-    }
-
-    auto handle = impl_->ensure_open();
-    if (!handle) {
-        return std::unexpected(std::move(handle.error()));
-    }
-
-    auto nonblocking = impl_->ensure_nonblocking();
-    if (!nonblocking) {
-        return std::unexpected(std::move(nonblocking.error()));
-    }
-
-    if (PQconsumeInput(*handle) != 1) {
-        return std::unexpected(make_connection_error(*handle, "failed to consume libpq input"));
-    }
-
-    return {};
-}
-
 auto connection::next_result() -> std::expected<std::optional<result>, error> {
     if (impl_ == nullptr) {
         return std::unexpected(make_handle_error("connection"));
@@ -583,62 +444,6 @@ auto connection::reset() -> std::expected<void, error> {
     return {};
 }
 
-auto connection::reset_start() -> std::expected<void, error> {
-    if (impl_ == nullptr) {
-        return std::unexpected(make_handle_error("connection"));
-    }
-
-    auto handle = impl_->ensure_handle();
-    if (!handle) {
-        return std::unexpected(std::move(handle.error()));
-    }
-
-    if (PQresetStart(*handle) != 1) {
-        return std::unexpected(make_connection_error(*handle, "failed to start connection reset"));
-    }
-
-    return {};
-}
-
-auto connection::poll_reset() -> std::expected<poll_state, error> {
-    if (impl_ == nullptr) {
-        return std::unexpected(make_handle_error("connection"));
-    }
-
-    auto handle = impl_->ensure_handle();
-    if (!handle) {
-        return std::unexpected(std::move(handle.error()));
-    }
-
-    switch (PQresetPoll(*handle)) {
-    case PGRES_POLLING_READING:
-        return poll_state::reading;
-    case PGRES_POLLING_WRITING:
-        return poll_state::writing;
-    case PGRES_POLLING_ACTIVE:
-        return poll_state::active;
-    case PGRES_POLLING_OK: {
-        auto nonblocking = impl_->ensure_nonblocking();
-        if (!nonblocking) {
-            return std::unexpected(std::move(nonblocking.error()));
-        }
-        return poll_state::ready;
-    }
-    case PGRES_POLLING_FAILED:
-        return std::unexpected(make_connection_error(*handle));
-    }
-
-    return std::unexpected(make_connection_error(*handle, "libpq returned an unknown reset state"));
-}
-
-auto connection::is_busy() const noexcept -> bool {
-    if (impl_ == nullptr || impl_->handle == nullptr || PQstatus(impl_->handle.get()) != CONNECTION_OK) {
-        return false;
-    }
-
-    return PQisBusy(impl_->handle.get()) != 0;
-}
-
 auto connection::is_alive() const noexcept -> bool {
     return impl_ != nullptr && impl_->handle != nullptr && PQstatus(impl_->handle.get()) == CONNECTION_OK;
 }
@@ -657,14 +462,6 @@ auto connection::backend_pid() const noexcept -> int {
     }
 
     return PQbackendPID(impl_->handle.get());
-}
-
-auto connection::socket_fd() const noexcept -> int {
-    if (impl_ == nullptr || impl_->handle == nullptr) {
-        return -1;
-    }
-
-    return PQsocket(impl_->handle.get());
 }
 
 auto connection::in_transaction() const noexcept -> bool {
