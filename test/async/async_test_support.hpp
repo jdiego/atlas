@@ -50,6 +50,16 @@ namespace asio = boost::asio;
     return connection_info;
 }
 
+// The same connection with a server setting, whose value must need no escaping.
+[[nodiscard]] inline auto with_setting(std::string connection_info, std::string_view name, std::string_view value)
+    -> std::string {
+    if (connection_info.starts_with("postgresql://") || connection_info.starts_with("postgres://")) {
+        connection_info.append(connection_info.contains('?') ? "&" : "?");
+        return connection_info.append("options=-c").append(name).append("%3D").append(value);
+    }
+    return connection_info.append(" options=-c").append(name).append("=").append(value);
+}
+
 // Points at a port nothing listens on, so the failure paths can be exercised
 // without a server. Port 1 is refused immediately rather than timing out.
 inline constexpr const char *unreachable_conninfo = "host=127.0.0.1 port=1 dbname=atlas_absent user=atlas_absent";

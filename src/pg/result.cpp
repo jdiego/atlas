@@ -13,10 +13,12 @@
 namespace atlas::pg {
 
 struct result::impl {
-    explicit impl(detail::result_handle result_handle) noexcept : handle(std::move(result_handle)) {
+    impl(detail::result_handle result_handle, std::string connection_date_style) noexcept
+        : handle(std::move(result_handle)), date_style(std::move(connection_date_style)) {
     }
 
     detail::result_handle handle{};
+    std::string date_style{};
 };
 
 namespace {
@@ -253,8 +255,12 @@ auto result::column_type(std::size_t col) const -> std::expected<oid, error> {
     return static_cast<oid>(PQftype(impl_->handle.get(), *column_index));
 }
 
-auto detail::result_handle_adopter::make(result_handle handle) -> result {
-    return result{std::make_unique<result::impl>(std::move(handle))};
+auto result::date_style() const noexcept -> std::string_view {
+    return impl_ == nullptr ? std::string_view{} : std::string_view{impl_->date_style};
+}
+
+auto detail::result_handle_adopter::make(result_handle handle, std::string date_style) -> result {
+    return result{std::make_unique<result::impl>(std::move(handle), std::move(date_style))};
 }
 
 } // namespace atlas::pg

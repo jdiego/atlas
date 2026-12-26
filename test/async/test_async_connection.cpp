@@ -15,6 +15,7 @@
 #include <array>
 #include <chrono>
 #include <concepts>
+#include <expected>
 #include <optional>
 #include <span>
 #include <string>
@@ -42,6 +43,20 @@ static_assert(
 auto execute_with_deadline(atlas::async_connection &conn, std::string_view sql)
     -> asio::awaitable<std::expected<atlas::pg::result, atlas::pg::error>> {
     co_return co_await atlas::with_timeout<atlas::pg::result>(5s, conn.execute(sql, no_params));
+}
+
+// Whether a connection opens when the server gives it this DateStyle.
+auto connect_with_date_style(const std::string &url, std::string_view style)
+    -> std::expected<void, atlas::pg::error> {
+    asio::io_context ctx;
+    return run_on(ctx, [&]() -> asio::awaitable<std::expected<void, atlas::pg::error>> {
+        const auto conn = co_await atlas::async_connection::connect(
+            ctx.get_executor(), atlas_test::with_setting(url, "DateStyle", style));
+        if (!conn) {
+            co_return std::unexpected(conn.error());
+        }
+        co_return std::expected<void, atlas::pg::error>{};
+    }());
 }
 
 // async_connection has no default constructor, so the expected<> it comes
@@ -142,6 +157,23 @@ ut::suite<"async/connection/integration"> async_connection_integration_suite = [
         }());
 
         expect(ran);
+    };
+
+    "connect refuses a DateStyle that is not ISO"_test = [&url] {
+        for (const std::string_view style : {"German", "SQL", "Postgres"}) {
+            const auto conn = connect_with_date_style(*url, style);
+            expect(!conn.has_value() >> fatal) << style;
+            expect(conn.error().code == errc::invalid_state);
+            expect(!conn.error().is_retryable());
+            expect(conn.error().message.contains(style)) << conn.error().message;
+        }
+    };
+
+    "connect accepts every ISO DateStyle"_test = [&url] {
+        for (const std::string_view style : {"ISO", "DMY", "YMD"}) {
+            const auto conn = connect_with_date_style(*url, style);
+            expect(conn.has_value()) << style << (conn ? "" : conn.error().message);
+        }
     };
 
     "a single query returns its row"_test = [&url] {

@@ -32,11 +32,7 @@ template<typename T>
 [[nodiscard]] auto decode_cell(const pg::result &result, std::size_t row, std::size_t column)
     -> std::expected<T, pg::error> {
     static_assert(postgres_result<T>, "selected expression type has no PostgreSQL result codec");
-    auto cell = result_cell(result, row, column);
-    if (!cell) {
-        return std::unexpected(cell.error());
-    }
-    return decode_value<T>(*cell);
+    return decode_result_cell<T>(result, row, column);
 }
 
 // How many columns of the result an expression takes.

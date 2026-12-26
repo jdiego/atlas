@@ -186,6 +186,24 @@ ut::suite<"postgres/codec"> codec_suite = [] {
         }
     };
 
+    "a timestamp that a time_point cannot hold is an error that gives the reason"_test = [] {
+        const std::pair<std::string_view, std::string_view> cases[] = {
+            {"infinity", "infinite"},
+            {"-infinity", "infinite"},
+            {"10000-01-01 00:00:00+00", "years 1 to 9999"},
+            {"294276-12-31 23:59:59.999999", "years 1 to 9999"},
+            {"0044-03-15 12:00:00+00 BC", "years 1 to 9999"},
+            {"4713-11-24 00:00:00 BC", "years 1 to 9999"},
+        };
+        for (const auto &[text, reason] : cases) {
+            const auto decoded = atlas::decode_value<std::chrono::system_clock::time_point>(text);
+            expect(!decoded.has_value() >> fatal) << text;
+            expect(decoded.error().code == atlas::pg::errc::decoding_failure) << text;
+            expect(decoded.error().message.contains(reason)) << decoded.error().message;
+            expect(decoded.error().message.contains(text)) << decoded.error().message;
+        }
+    };
+
     "floating-point values round trip exactly, including the special ones"_test = [] {
         using limits = std::numeric_limits<double>;
         for (const double original : {0.1, -1.5, 1e300, limits::max(), limits::denorm_min(), limits::infinity(),
