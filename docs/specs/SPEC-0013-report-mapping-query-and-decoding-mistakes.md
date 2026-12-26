@@ -1,6 +1,6 @@
 # SPEC-0013 — Mapping, Query and Decoding Mistakes Are Reported
 
-**Status:** In delivery
+**Status:** Delivered
 **Date:** 2026-12-25
 **Areas:** data-mapper, queries
 **Components:** include/atlas/schema, include/atlas/query, include/atlas/postgres, include/atlas/migrate
