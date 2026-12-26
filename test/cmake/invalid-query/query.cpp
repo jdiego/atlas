@@ -1,6 +1,7 @@
 // Compiled once per case by check_invalid_queries.cmake, with ATLAS_CASE set to
 // one of the constants below. Every case but `valid` must be rejected.
 
+#include "atlas/query/insert.hpp"
 #include "atlas/query/select.hpp"
 #include "atlas/query/update.hpp"
 #include "atlas/schema/mapping.hpp"
@@ -33,6 +34,13 @@
 #define sum_of_text 20
 #define average_of_flag 21
 #define sum_of_optional_text 22
+#define insert_floating_for_integer 23
+#define insert_null_for_required_column 24
+#define insert_member_as_value 25
+#define insert_column_as_value 26
+#define insert_set_after_value 27
+#define insert_value_after_set 28
+#define insert_value_twice 29
 
 namespace fixture {
 
@@ -108,6 +116,20 @@ constexpr auto atlas_mapping(Post *) {
     return atlas::select(atlas::avg(&User::active)).from<User>().to_command(schema);
 #elif ATLAS_CASE == sum_of_optional_text
     return atlas::select(atlas::sum(atlas::col(&User::email))).from<User>().to_command(schema);
+#elif ATLAS_CASE == insert_floating_for_integer
+    return atlas::insert<User>().set(&User::age, 3.9).to_command(schema);
+#elif ATLAS_CASE == insert_null_for_required_column
+    return atlas::insert<User>().set(&User::name, std::nullopt).to_command(schema);
+#elif ATLAS_CASE == insert_member_as_value
+    return atlas::insert<User>().set(&User::name, &User::email).to_command(schema);
+#elif ATLAS_CASE == insert_column_as_value
+    return atlas::insert<User>().set(&User::id, atlas::col(&User::id)).to_command(schema);
+#elif ATLAS_CASE == insert_set_after_value
+    return atlas::insert<User>().value(User{}).set(&User::age, 3).to_command(schema);
+#elif ATLAS_CASE == insert_value_after_set
+    return atlas::insert<User>().set(&User::age, 3).value(User{}).to_command(schema);
+#elif ATLAS_CASE == insert_value_twice
+    return atlas::insert<User>().value(User{}).value(User{}).to_command(schema);
 #endif
 }
 

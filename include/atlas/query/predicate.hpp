@@ -258,11 +258,6 @@ template <template <typename, typename> typename Expr, typename E, typename T, t
 // col = val
 template <typename Entity, typename T, typename V>
 [[nodiscard]] constexpr auto eq(T Entity::*col, V &&val) {
-    if constexpr (is_column_ref<V>) {
-        using Rhs = std::remove_cvref_t<V>;
-        static_assert(!std::is_same_v<typename Rhs::entity_type, Entity> || std::is_void_v<typename Rhs::tag_type>,
-                      "Self-join detected: use col<Tag>() on both sides");
-    }
     return detail::compare<eq_expr>(atlas::col(col), std::forward<V>(val));
 }
 

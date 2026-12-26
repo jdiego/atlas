@@ -62,6 +62,20 @@ ut::suite<"query/operators"> query_operators_suite = [] {
         same(col(&User::name) != &User::email, atlas::ne(&User::name, &User::email));
     };
 
+    "eq compares two columns as == does, tagged or not"_test = [&] {
+        using operators_fixture::manager;
+        same(col(&User::id) == col<manager>(&User::id), atlas::eq(&User::id, col<manager>(&User::id)));
+        same(col(&User::id) == col<manager>(&User::id), atlas::eq(col(&User::id), col<manager>(&User::id)));
+        same(col<manager>(&User::id) == col(&User::id), atlas::eq(col<manager>(&User::id), &User::id));
+        same(col<manager>(&User::id) == col(&User::id), atlas::eq(col<manager>(&User::id), col(&User::id)));
+        same(col<manager>(&User::id) == col<manager>(&User::id),
+             atlas::eq(col<manager>(&User::id), col<manager>(&User::id)));
+        same(col(&User::name) == col(&User::email), atlas::eq(&User::name, col(&User::email)));
+
+        const auto sql = where(atlas::eq(&User::id, col<manager>(&User::id)));
+        expect(sql == R"(u."id" = m."id")") << sql;
+    };
+
     "column members match the named functions"_test = [&] {
         same(col(&User::email).is_null(), atlas::is_null(&User::email));
         same(col(&User::email).is_not_null(), atlas::is_not_null(&User::email));

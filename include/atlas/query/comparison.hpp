@@ -3,8 +3,8 @@
 // Which values a column can be compared with, and how a query stores them.
 //
 // Everything that pairs a column with a value goes through make_operand(): the
-// named predicates, the operators and update().set(). A value is compared as
-// the column's type, ignoring std::optional:
+// named predicates, the operators and the set() of an insert or an update. A
+// value is compared as the column's type, ignoring std::optional:
 //
 //   - an integer fits any integer column, if its value does. The value is only
 //     known when the query runs, so it keeps its own type here and
@@ -172,9 +172,9 @@ template <typename Column, typename V>
     }
 }
 
-// The value update().set() gives a column of type Column. The comparison rules
-// apply, except that a nullable column also takes NULL: as std::nullopt or as an
-// optional holding a value the rules accept.
+// The value that the set() of an insert or an update gives a column of type
+// Column. The comparison rules apply, except that a nullable column also takes
+// NULL: as std::nullopt or as an optional holding a value the rules accept.
 template <typename Column, typename V>
 [[nodiscard]] constexpr auto make_assignment(V &&value) {
     using source = std::remove_cvref_t<V>;
