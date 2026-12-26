@@ -297,6 +297,8 @@ atlas::session db{database};
 
 `pool` owns PostgreSQL connections. `database` is the non-template runtime gateway. `session` supplies typed persistence operations and controls transaction use.
 
+Atlas reads timestamps in PostgreSQL's ISO format, which is the default. A connection whose `DateStyle` is not ISO is refused with `pg::errc::invalid_state`. If a server, database or role sets another one, add `options=-cDateStyle=ISO` to the connection string. After a `SET DateStyle` on an open connection, a timestamp that cannot be read gives an error that names the current setting.
+
 ## CRUD
 
 All CRUD calls must be awaited: nothing is sent before that. Each successful insert returns a new materialized object; it does not mutate its argument.
@@ -686,7 +688,7 @@ The public customization point is `atlas::postgres_codec<T>`. Built-in text code
 - `std::chrono::system_clock::time_point`, within the years 1 to 9999. Writing any other year returns `pg::errc::invalid_argument`;
 - enums through their underlying integral type, as [Enums](#enums) explains.
 
-Encoding and decoding return `std::expected`; malformed data and an unexpected SQL `NULL` are reported as `pg::errc::decoding_failure` instead of throwing.
+Encoding and decoding return `std::expected`; malformed data and an unexpected SQL `NULL` are reported as `pg::errc::decoding_failure` instead of throwing. So are `infinity` and the years that a timestamp cannot have, with the reason in the message. To read those, use your own type with a `postgres_codec`.
 
 A domain type can opt in by specializing the codec independently from its table mapping:
 

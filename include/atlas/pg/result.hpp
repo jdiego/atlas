@@ -44,6 +44,9 @@ public:
     // command that does not report a count, such as BEGIN.
     [[nodiscard]] auto affected_rows() const noexcept -> std::uint64_t;
     [[nodiscard]] auto column_type(std::size_t col) const -> std::expected<oid, error>;
+    // The DateStyle of the connection when it received this result, such as
+    // "ISO, MDY". Empty when it is not known: only async_connection records it.
+    [[nodiscard]] auto date_style() const noexcept -> std::string_view;
 
 private:
     struct impl;

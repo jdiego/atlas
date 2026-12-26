@@ -1,6 +1,7 @@
 #pragma once
 
 #include "atlas/pg/error.hpp"
+#include "atlas/pg/types.hpp"
 #include "atlas/schema/constraints.hpp"
 #include "atlas/schema/table.hpp"
 #include "atlas/schema/type_traits.hpp"
@@ -87,8 +88,22 @@ template<typename T>
     return parsed;
 }
 
+// Whether ISO text holds a year that is not from 1 to 9999: PostgreSQL writes
+// more than four digits, or BC at the end.
+[[nodiscard]] inline auto has_unsupported_year(std::string_view text) -> bool {
+    const auto digits = text.find_first_not_of("0123456789");
+    return digits != std::string_view::npos && digits >= 4 && text[digits] == '-' &&
+           (digits > 4 || text.ends_with(" BC"));
+}
+
 [[nodiscard]] inline auto decode_timestamp(std::string_view text)
     -> std::expected<std::chrono::system_clock::time_point, pg::error> {
+    if (text == "infinity" || text == "-infinity") {
+        return std::unexpected(decoding_error("an infinite timestamp has no time_point: " + std::string{text}));
+    }
+    if (has_unsupported_year(text)) {
+        return std::unexpected(decoding_error("timestamp outside the years 1 to 9999: " + std::string{text}));
+    }
     if (text.size() < 19 || text[4] != '-' || text[7] != '-' ||
         (text[10] != 'T' && text[10] != ' ') || text[13] != ':' || text[16] != ':') {
         return std::unexpected(decoding_error("invalid PostgreSQL timestamp: " + std::string{text}));
@@ -474,6 +489,38 @@ template<postgres_result T>
     return postgres_codec<std::remove_cvref_t<T>>::decode(input);
 }
 
+namespace detail {
+
+inline constexpr pg::oid timestamp_oid = 1114;
+inline constexpr pg::oid timestamptz_oid = 1184;
+
+// Decodes one cell of a result. When a timestamp cannot be read and the
+// connection does not use the ISO DateStyle, the error names the one in use.
+template <postgres_result T, typename Result>
+[[nodiscard]] auto decode_result_cell(const Result &result, std::size_t row, std::size_t column)
+    -> std::expected<std::remove_cvref_t<T>, pg::error> {
+    auto cell = result_cell(result, row, column);
+    if (!cell) {
+        return std::unexpected(std::move(cell.error()));
+    }
+    auto decoded = decode_value<T>(*cell);
+    if constexpr (requires { result.date_style(); result.column_type(column); }) {
+        const std::string_view style = result.date_style();
+        if (!decoded && !style.empty() && !pg::detail::is_iso_date_style(style)) {
+            const auto type = result.column_type(column);
+            if (type && (*type == timestamp_oid || *type == timestamptz_oid)) {
+                auto failure = std::move(decoded.error());
+                failure.message += " (atlas needs the ISO DateStyle, but the connection has \"" + std::string{style} +
+                                   "\")";
+                return std::unexpected(std::move(failure));
+            }
+        }
+    }
+    return decoded;
+}
+
+} // namespace detail
+
 // Decodes an entity from consecutive cells, in the order its table declares the
 // columns. first_column is where they start in the row.
 template <typename Entity, typename Result, typename... Columns>
@@ -492,12 +539,7 @@ template <typename Entity, typename Result, typename... Columns>
         using member_type = typename std::remove_cvref_t<decltype(column)>::member_type;
         static_assert(postgres_result<member_type>, "mapped member type has no PostgreSQL result codec");
 
-        auto cell = detail::result_cell(result, row, current_index);
-        if (!cell) {
-            failure = cell.error();
-            return;
-        }
-        auto decoded = decode_value<member_type>(*cell);
+        auto decoded = detail::decode_result_cell<member_type>(result, row, current_index);
         if (!decoded) {
             failure = decoded.error();
             return;

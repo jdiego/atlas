@@ -73,4 +73,44 @@ ut::suite<"runtime/timestamps"> timestamps_suite = [] {
         }());
         expect(completed);
     };
+
+    "a timestamp that cannot be read names the DateStyle only when it is the cause"_test = [&connection] {
+        asio::io_context context;
+        // One connection, so that every statement runs with the DateStyle set below.
+        atlas::pool pool{context.get_executor(), atlas::pool_config{.url = *connection, .max_size = 1}};
+        atlas::database database{pool};
+        atlas::session session{database};
+
+        const auto completed = atlas_test::run_on(context, [&]() -> asio::awaitable<bool> {
+            constexpr std::span<const char *const> no_parameters{};
+            const std::string statements[] = {
+                "DROP TABLE IF EXISTS atlas_timestamp_events",
+                atlas::create_table_sql(atlas::mapping_of<Event>()),
+                "INSERT INTO atlas_timestamp_events VALUES (1, '2024-03-15 12:00:00+00'), (2, 'infinity')",
+            };
+            for (const auto &statement : statements) {
+                expect((co_await pool.execute(statement, no_parameters)).has_value() >> fatal) << statement;
+            }
+
+            const auto infinite = co_await session.get<Event>(2);
+            expect(!infinite.has_value() >> fatal);
+            expect(infinite.error().message.contains("infinite")) << infinite.error().message;
+            expect(!infinite.error().message.contains("DateStyle")) << infinite.error().message;
+
+            expect((co_await pool.execute("SET DateStyle = 'German'", no_parameters)).has_value() >> fatal);
+            const auto entity = co_await session.get<Event>(1);
+            expect(!entity.has_value() >> fatal);
+            expect(entity.error().code == atlas::pg::errc::decoding_failure);
+            expect(entity.error().message.contains("German")) << entity.error().message;
+
+            const auto column = co_await session.select(&Event::happened_at).where(atlas::col(&Event::id) == 1).all();
+            expect(!column.has_value() >> fatal);
+            expect(column.error().message.contains("German")) << column.error().message;
+
+            expect((co_await pool.execute("SET DateStyle = 'ISO'", no_parameters)).has_value() >> fatal);
+            expect((co_await session.get<Event>(1)).has_value());
+            co_return true;
+        }());
+        expect(completed);
+    };
 };

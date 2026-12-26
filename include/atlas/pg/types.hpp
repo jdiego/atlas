@@ -3,6 +3,7 @@
 #include "atlas/detail/baseline.hpp"
 
 #include <cstdint>
+#include <string_view>
 
 namespace atlas::pg {
 
@@ -44,5 +45,15 @@ enum class result_status : std::uint8_t {
     tuples_chunk,
     unknown,
 };
+
+namespace detail {
+
+// Whether timestamps are sent as ISO text. The setting is a style and a field
+// order, as in "ISO, MDY"; the order does not change ISO output.
+[[nodiscard]] constexpr auto is_iso_date_style(std::string_view setting) noexcept -> bool {
+    return setting.starts_with("ISO");
+}
+
+} // namespace detail
 
 } // namespace atlas::pg

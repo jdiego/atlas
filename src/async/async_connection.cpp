@@ -68,6 +68,26 @@ using cancel_connection_handle = std::unique_ptr<PGcancelConn, cancel_connection
     }
 }
 
+// The DateStyle that the server last reported, or empty when it reported none.
+// libpq keeps it up to date after a SET, without a query.
+[[nodiscard]] auto current_date_style(const PGconn *conn) -> std::string {
+    const char *style = PQparameterStatus(conn, "DateStyle");
+    return style != nullptr ? std::string{style} : std::string{};
+}
+
+// Atlas reads timestamps as ISO text only. A server that does not report its
+// DateStyle is accepted: decoding still rejects what it cannot read.
+[[nodiscard]] auto check_date_style(const PGconn *conn) -> pg_expected<void> {
+    const auto style = current_date_style(conn);
+    if (style.empty() || pg::detail::is_iso_date_style(style)) {
+        return {};
+    }
+    return std::unexpected(pg::error{"atlas needs the ISO DateStyle, but this connection has \"" + style +
+                                         "\"; add options=-cDateStyle=ISO to the connection string, or change the "
+                                         "setting of the role, the database or the server",
+                                     pg::errc::invalid_state});
+}
+
 // Whether a cached statement no longer fits the server's state: its result would
 // have other column types (0A000), the server does not know it (26000), or it
 // does not pass analysis (class 42), as when a parameter keeps the type that its
@@ -227,6 +247,11 @@ pg_awaitable<async_connection> async_connection::open(executor_type ex, std::str
         std::string msg = PQerrorMessage(connection);
         PQfinish(connection);
         co_return std::unexpected(pg::error{std::move(msg), pg::errc::connection_failure});
+    }
+
+    if (auto checked = check_date_style(connection); !checked) {
+        PQfinish(connection);
+        co_return std::unexpected(std::move(checked.error()));
     }
 
     co_return async_connection{connection, ex, cleanup_budget, statement_cache_size};
@@ -656,7 +681,7 @@ pg_expected<pg::result> async_connection::wrap_result(PGresult *raw) {
     pg::detail::result_handle result_handle{raw};
     const auto disposition = detail::classify_async_result(status);
     if (disposition == detail::async_result_disposition::success) {
-        return pg::detail::result_handle_adopter::make(std::move(result_handle));
+        return pg::detail::result_handle_adopter::make(std::move(result_handle), current_date_style(pg_conn_));
     }
     if (disposition == detail::async_result_disposition::unsupported_copy) {
         result_handle.reset();
