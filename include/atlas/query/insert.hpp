@@ -2,7 +2,7 @@
 //
 // INSERT query builder.
 //
-// Two modes are supported:
+// Two modes are supported, and a query uses only one of them:
 //
 //   Full-object: atlas::insert<User>().value(user_instance)
 //     Every column the database does not generate is included, in declaration
@@ -15,16 +15,18 @@
 //     This is useful for tables with DEFAULT or auto-generated columns.
 //
 // Both modes share insert_query_impl; the SetClauses template parameter
-// accumulates (column_ref, literal) pairs as .set() is called.
+// accumulates (column_ref, literal) pairs as .set() is called, and FullObject
+// tells whether .value() was.
 
 #include <expected>
-#include <optional>
 #include <string>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "atlas/detail/type_utils.hpp"
+#include "atlas/query/comparison.hpp"
 #include "atlas/query/expr.hpp"
 #include "atlas/query/sql_serialize.hpp"
 #include "atlas/schema/constraints.hpp"
@@ -51,86 +53,56 @@ struct set_clause {
 // Insert SET clause aliases
 // ---------------------------------------------------------------------------
 
-template<typename Entity, typename T>
-using insert_set_clause = detail::set_clause<column_ref<Entity, T>, literal<T>>;
+// Value is the literal that keeps the value of the column.
+template <typename Entity, typename T, typename Value = literal<T>>
+using insert_set_clause = detail::set_clause<column_ref<Entity, T>, Value>;
 
-template<typename Entity, typename SetClauses, typename T>
-using insert_set_clauses_t = detail::tuple_append_t<SetClauses, insert_set_clause<Entity, T>>;
+template <typename Entity, typename SetClauses, typename T, typename Value = literal<T>>
+using insert_set_clauses_t = detail::tuple_append_t<SetClauses, insert_set_clause<Entity, T, Value>>;
 
 // ---------------------------------------------------------------------------
 // insert_query_impl
 // ---------------------------------------------------------------------------
 
-template<typename Entity, typename SetClauses = std::tuple<>>
+template <typename Entity, typename SetClauses = std::tuple<>, bool FullObject = false>
 struct insert_query_impl {
 
     SetClauses set_clauses;
 
-    // full-object mode flag: set by .value()
-    // When true, every non-generated column of the table is serialised;
-    // set_clauses is ignored.
-    bool full_object_mode = false;
-    std::optional<Entity> entity_val;
+    // True after .value(): every non-generated column of the table is then
+    // serialised from entity_val, and set_clauses is empty.
+    static constexpr bool full_object_mode = FullObject;
+    std::conditional_t<FullObject, Entity, std::monostate> entity_val;
 
     // -----------------------------------------------------------------------
     // .value(entity)
     // -----------------------------------------------------------------------
     // Full-object insert: every column the database does not generate is included.
-    // Returns a new query tagged for full-object mode.
-    auto value(const Entity& entity) && -> insert_query_impl<Entity, SetClauses>
-    {
-        /*
-         * What this function does:
-         *   Stores the entity and marks the query for full-object serialisation.
-         *   to_sql will serialise the stored entity using the table column order.
-         *
-         * Preconditions:
-         *   - .value() and .set() are mutually exclusive; do not call both.
-         *
-         * Postconditions:
-         *   - full_object_mode == true.
-         *   - entity_val holds a copy of entity.
-         *
-         * Pitfalls:
-         *   - The Entity copy may be expensive for large structs; consider
-         *     storing only the parameter strings instead of the entity.
-         *
-         */
-        entity_val = entity;
-        full_object_mode = true;
-        return std::move(*this);
+    // The query keeps a copy of the entity.
+    auto value(const Entity &entity) && -> insert_query_impl<Entity, std::tuple<>, true> {
+        static_assert(!FullObject && std::tuple_size_v<SetClauses> == 0,
+                      "an insert takes either value() or set(), and value() only once");
+        return {{}, entity};
     }
 
     // -----------------------------------------------------------------------
     // .set(col, val)
     // -----------------------------------------------------------------------
-    // Partial insert: bind one column at a time.
-    template<typename T>
-    auto set(T Entity::* col, T val) && 
-        -> insert_query_impl<Entity, insert_set_clauses_t<Entity, SetClauses, T>>
-    {
-        /*
-         * What this function does:
-         *   Appends a (column_ref, literal) pair to the partial column list.
-         *
-         * Key types involved:
-         *   - detail::set_clause: pairs the column reference with its value.
-         *   - detail::tuple_append_t: grows the SetClauses by one element.
-         *
-         * Preconditions:
-         *   - .set() must not be mixed with .value().
-         *   - col must be registered in the table_t for Entity.
-         *
-         * Postconditions:
-         *   - SetClauses has one more element.
-         *
-         */ 
-        using SetClause = insert_set_clause<Entity, T>;
-        auto new_clauses = std::tuple_cat(
-            std::move(set_clauses),
-            std::make_tuple(SetClause{column_ref<Entity,T>{col}, literal<T>{std::move(val)}})
-        );
-        return {std::move(new_clauses), false, std::nullopt};
+    // Partial insert: gives one column its value. comparison.hpp says which
+    // values a column accepts. A nullable column also accepts std::nullopt and
+    // optional values. V defaults to T so that .set(&Entity::member, {}) works.
+    template <typename T, typename V = T>
+    auto set(T Entity::*col, V &&val) && {
+        static_assert(!FullObject, "an insert takes either value() or set(), and value() only once");
+        static_assert(!std::is_member_object_pointer_v<std::remove_cvref_t<V>> && !is_column_ref<V>,
+                      "insert().set() takes a value, not a column");
+        using Value = decltype(detail::make_assignment<T>(std::forward<V>(val)));
+        using Clause = insert_set_clause<Entity, T, Value>;
+        return insert_query_impl<Entity, insert_set_clauses_t<Entity, SetClauses, T, Value>>{
+            std::tuple_cat(
+                std::move(set_clauses),
+                std::make_tuple(Clause{column_ref<Entity, T>{col}, detail::make_assignment<T>(std::forward<V>(val))})),
+            {}};
     }
 
     // -----------------------------------------------------------------------
@@ -166,28 +138,32 @@ private:
         std::string cols;
         std::string vals;
         bool first = true;
-        auto append_binding = [&](const std::string& column, const auto& value) {
+        auto append = [&](const std::string &column, const std::string &placeholder) {
             if (!first) {
                 cols += ", ";
                 vals += ", ";
             }
             cols += column;
-            vals += ctx.bind(value);
+            vals += placeholder;
             first = false;
         };
 
-        if (full_object_mode) {
+        if constexpr (FullObject) {
             // As session::insert: the database assigns generated columns.
             table.for_each_column([&](const auto& col) {
                 using column_type = std::remove_cvref_t<decltype(col)>;
                 if constexpr (!column_type::template has_constraint<generated_t>()) {
-                    append_binding(detail::quote_identifier(col.name), col.get(*entity_val));
+                    append(detail::quote_identifier(col.name), ctx.bind(col.get(entity_val)));
                 }
             });
         } else {
-            std::apply([&](const auto&... clauses) {
-                (append_binding(serialize_column_ref(clauses.col, db, ctx), clauses.val.value), ...);
-            }, set_clauses);
+            std::apply(
+                [&](const auto &...clauses) {
+                    (append(serialize_column_ref(clauses.col, db, ctx),
+                            ctx.template bind_as<typename decltype(clauses.col)::value_type>(clauses.val.value)),
+                     ...);
+                },
+                set_clauses);
         }
 
         if (cols.empty()) {

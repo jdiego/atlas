@@ -160,4 +160,21 @@ ut::suite<"query/insert"> insert_suite = [] {
         expect(prm.size() == 1_u);
         expect(prm[0] == "Anon");
     };
+
+    "the example in the header compiles"_test = [] {
+        const auto command =
+            atlas::insert<User>().set(&User::name, "Bob").set(&User::email, "b@c.com").to_command(make_db());
+
+        expect(command.has_value() >> fatal);
+        expect(command->sql == R"(INSERT INTO "users" ("name", "email") VALUES ($1, $2))");
+        expect(command->parameters == atlas::sql_parameters{{"Bob"}, {"b@c.com"}});
+    };
+
+    "insert() alone uses the defaults of every column"_test = [] {
+        const auto command = atlas::insert<User>().to_command(make_db());
+
+        expect(command.has_value() >> fatal);
+        expect(command->sql == R"(INSERT INTO "users" DEFAULT VALUES)");
+        expect(command->parameters.empty());
+    };
 };

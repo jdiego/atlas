@@ -26,6 +26,13 @@ expect_rejected(text_as_integer_list "comparable_with")
 expect_rejected(sum_of_text "sum() and avg() require a numeric column")
 expect_rejected(average_of_flag "sum() and avg() require a numeric column")
 expect_rejected(sum_of_optional_text "sum() and avg() require a numeric column")
+expect_rejected(insert_floating_for_integer "an integer column does not accept a floating-point value")
+expect_rejected(insert_null_for_required_column "the column is not nullable")
+expect_rejected(insert_member_as_value "insert().set() takes a value, not a column")
+expect_rejected(insert_column_as_value "insert().set() takes a value, not a column")
+expect_rejected(insert_set_after_value "an insert takes either value() or set()")
+expect_rejected(insert_value_after_set "an insert takes either value() or set()")
+expect_rejected(insert_value_twice "an insert takes either value() or set()")
 
 set(ATLAS_CASES_SOURCE "${CMAKE_CURRENT_LIST_DIR}/invalid-query/execute.cpp")
 

@@ -44,6 +44,14 @@ constexpr auto atlas_mapping(Counter *) {
                                       atlas::make_column("id", &Counter::id, atlas::primary_key(), atlas::generated()));
 }
 
+struct Reading {
+    std::int16_t level{};
+};
+
+constexpr auto atlas_mapping(Reading *) {
+    return atlas::make_table<Reading>("readings", atlas::make_column("level", &Reading::level));
+}
+
 struct Flag {
     bool on{};
 };
@@ -52,14 +60,23 @@ constexpr auto atlas_mapping(Flag *) {
     return atlas::make_table<Flag>("flags", atlas::make_column("on", &Flag::on));
 }
 
+// Whether the query has one parameter, equal to expected.
+template <typename Query>
+[[nodiscard]] auto binds(const Query &query, const atlas::sql_parameter &expected) -> bool {
+    const auto parameters = query.params(atlas::make_schema<Order>());
+    return parameters && *parameters == atlas::sql_parameters{expected};
+}
+
 } // namespace query_values_fixture
 
 ut::suite<"query/values"> query_values_suite = [] {
     using namespace ut;
     using atlas::sql_parameters;
+    using query_values_fixture::binds;
     using query_values_fixture::Counter;
     using query_values_fixture::Flag;
     using query_values_fixture::Order;
+    using query_values_fixture::Reading;
     using query_values_fixture::Status;
     namespace pg = atlas::pg;
 
@@ -206,6 +223,49 @@ ut::suite<"query/values"> query_values_suite = [] {
     "a column-by-column insert can still set a generated column"_test = [] {
         const auto sql = atlas::insert<Order>().set(&Order::id, std::int64_t{7}).to_sql(schema);
         expect(sql == R"(INSERT INTO "2026_orders" ("id") VALUES ($1))");
+    };
+
+    "an insert converts values as an update does"_test = [] {
+        const auto command = atlas::insert<Order>()
+                                 .set(&Order::id, 7)
+                                 .set(&Order::total, 3)
+                                 .set(&Order::note, std::string_view{"paid in cash"})
+                                 .set(&Order::status, Status::paid)
+                                 .to_command(schema);
+        expect(command.has_value() >> fatal);
+        expect(command->sql ==
+               R"(INSERT INTO "2026_orders" ("id", "total", "note", "status") VALUES ($1, $2, $3, $4))");
+        expect(command->parameters == sql_parameters{{"7"}, {"3"}, {"paid in cash"}, {"2"}});
+    };
+
+    "an insert can set a nullable column to NULL"_test = [] {
+        expect(binds(atlas::insert<Order>().set(&Order::note, std::nullopt), std::nullopt));
+        expect(binds(atlas::insert<Order>().set(&Order::note, {}), std::nullopt));
+        expect(binds(atlas::insert<Order>().set(&Order::note, std::optional<std::string>{}), std::nullopt));
+        expect(binds(atlas::insert<Order>().set(&Order::note, std::optional<std::string>{"x"}), "x"));
+    };
+
+    "empty braces give a column of an insert its zero value"_test = [] {
+        const auto parameters = atlas::insert<Order>().set(&Order::total, {}).params(schema);
+        expect(parameters.has_value() >> fatal);
+        expect(*parameters == sql_parameters{{"0"}});
+    };
+
+    "an insert refuses a number that its column cannot hold"_test = [] {
+        const auto command =
+            atlas::insert<Reading>().set(&Reading::level, 40'000).to_command(atlas::make_schema<Reading>());
+        expect(!command.has_value() >> fatal);
+        expect(command.error().code == pg::errc::invalid_argument);
+    };
+
+    "a stored insert keeps the text it was given"_test = [] {
+        std::string text{"before"};
+        const auto query = atlas::insert<Order>().set(&Order::note, std::string_view{text});
+        text.replace(0, text.size(), "after!");
+
+        const auto parameters = query.params(schema);
+        expect(parameters.has_value() >> fatal);
+        expect(*parameters == sql_parameters{{"before"}});
     };
 
     "an insert without writable columns uses the defaults"_test = [] {
