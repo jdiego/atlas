@@ -1,6 +1,7 @@
 #pragma once
 
 #include "atlas/async/async_engine.hpp"
+#include "atlas/error.hpp"
 #include "atlas/postgres/codec.hpp"
 #include "atlas/query/aggregate.hpp"
 #include "atlas/query/insert.hpp"

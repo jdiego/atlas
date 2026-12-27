@@ -297,14 +297,14 @@ atlas::session db{database};
 
 `pool` owns PostgreSQL connections. `database` is the non-template runtime gateway. `session` supplies typed persistence operations and controls transaction use.
 
-Atlas reads timestamps in PostgreSQL's ISO format, which is the default. A connection whose `DateStyle` is not ISO is refused with `pg::errc::invalid_state`. If a server, database or role sets another one, add `options=-cDateStyle=ISO` to the connection string. After a `SET DateStyle` on an open connection, a timestamp that cannot be read gives an error that names the current setting.
+Atlas reads timestamps in PostgreSQL's ISO format, which is the default. A connection whose `DateStyle` is not ISO is refused with `atlas::errc::invalid_state`. If a server, database or role sets another one, add `options=-cDateStyle=ISO` to the connection string. After a `SET DateStyle` on an open connection, a timestamp that cannot be read gives an error that names the current setting.
 
 ## CRUD
 
 All CRUD calls must be awaited: nothing is sent before that. Each successful insert returns a new materialized object; it does not mutate its argument.
 
 ```cpp
-boost::asio::awaitable<atlas::pg_expected<void>> create_user(atlas::session& db) {
+boost::asio::awaitable<atlas::expected<void>> create_user(atlas::session& db) {
     app::User draft{
         .name = "Diego",
         .email = "diego@example.com",
@@ -338,7 +338,7 @@ boost::asio::awaitable<atlas::pg_expected<void>> create_user(atlas::session& db)
         co_return std::unexpected(removed.error());
     }
 
-    co_return atlas::pg_expected<void>{};
+    co_return atlas::expected<void>{};
 }
 ```
 
@@ -348,14 +348,14 @@ The initial CRUD contract is:
 | --- | --- | --- |
 | `insert(entity)` | materialized `Entity` | not applicable |
 | `find<Entity>(key)` | `std::optional<Entity>` | empty optional |
-| `get<Entity>(key)` | `Entity` | `pg::errc::not_found` |
-| `update(entity)` | `void` | `pg::errc::not_found` |
+| `get<Entity>(key)` | `Entity` | `atlas::errc::not_found` |
+| `update(entity)` | `void` | `atlas::errc::not_found` |
 | `remove<Entity>(key)` | `bool` | `false` |
 | `remove(entity)` | `bool` | `false` |
 
 Every user value is sent as a PostgreSQL parameter. CRUD SQL does not concatenate values into statements.
 
-A key is never narrowed: one that does not fit the mapped integer type returns `pg::errc::invalid_argument`.
+A key is never narrowed: one that does not fit the mapped integer type returns `atlas::errc::invalid_argument`.
 
 A CRUD call reads its argument before it returns. The argument may change or be destroyed before the call is awaited, so a temporary is safe here too:
 
@@ -372,7 +372,7 @@ Phase 1 requires exactly one mapped primary key for these operations. Composite 
 `select<Entity>()` starts a query for whole entities, on a session or on a transaction handle:
 
 ```cpp
-boost::asio::awaitable<atlas::pg_expected<std::vector<app::User>>> reachable_users(atlas::session& db) {
+boost::asio::awaitable<atlas::expected<std::vector<app::User>>> reachable_users(atlas::session& db) {
     co_return co_await db.select<app::User>()
         .where(atlas::col(&app::User::active) == true && atlas::col(&app::User::email).is_not_null())
         .order_by(atlas::col(&app::User::name).asc())
@@ -387,7 +387,7 @@ A value is compared as the column's type, ignoring `std::optional`:
 
 | Value | Accepted |
 | --- | --- |
-| Integer | by integer columns, where one out of range returns `pg::errc::invalid_argument`, and by floating-point columns |
+| Integer | by integer columns, where one out of range returns `atlas::errc::invalid_argument`, and by floating-point columns |
 | Floating point | by floating-point columns only |
 | `bool` | by `bool` columns only |
 | Character, such as `'7'` | never by numeric columns |
@@ -401,11 +401,11 @@ Any other comparison does not compile. `like()` requires a text column: `std::st
 | --- | --- | --- | --- |
 | `all()` | `std::vector<Entity>` | empty vector | all of them |
 | `first()` | `std::optional<Entity>` | empty optional | the first one |
-| `one()` | `Entity` | `pg::errc::not_found` | `pg::errc::multiple_rows` |
+| `one()` | `Entity` | `atlas::errc::not_found` | `atlas::errc::multiple_rows` |
 
-Without `order_by()`, PostgreSQL decides which row comes first. A row that cannot be decoded fails the whole read with `pg::errc::decoding_failure`; Atlas never returns part of a result.
+Without `order_by()`, PostgreSQL decides which row comes first. A row that cannot be decoded fails the whole read with `atlas::errc::decoding_failure`; Atlas never returns part of a result.
 
-Values in predicates are sent as PostgreSQL parameters, like CRUD values. `in()` becomes `= ANY($1)`, and an empty list matches no row. A query that uses an unmapped member returns `pg::errc::mapping_failure`, and one that names an entity it neither reads from nor joins does not compile.
+Values in predicates are sent as PostgreSQL parameters, like CRUD values. `in()` becomes `= ANY($1)`, and an empty list matches no row. A query that uses an unmapped member returns `atlas::errc::mapping_failure`, and one that names an entity it neither reads from nor joins does not compile.
 
 ### Selecting columns and totals
 
@@ -431,7 +431,7 @@ The table comes from the columns. `count()` names none, so on its own it needs `
 | `sum(column)` | `std::optional` of `std::int64_t`, `float`, or `double`, for an integer, `float`, or `double` column |
 | `avg(column)` | `std::optional<double>` |
 
-`min`, `max`, `sum`, and `avg` are empty when no row matches or every value is NULL. `count(column)` skips NULLs, and `count()` counts every row; both are zero when no row matches. `sum` and `avg` require a numeric column, and a sum that does not fit `std::int64_t` returns `pg::errc::decoding_failure`. `min` and `max` need a column type that PostgreSQL can compare that way: `bool`, for example, compiles but the server rejects it. Without `group_by()`, totals cover the whole filtered result, so selecting an aggregate together with a plain column or entity does not compile, and ordering them by a plain column returns `pg::errc::grouping_error`.
+`min`, `max`, `sum`, and `avg` are empty when no row matches or every value is NULL. `count(column)` skips NULLs, and `count()` counts every row; both are zero when no row matches. `sum` and `avg` require a numeric column, and a sum that does not fit `std::int64_t` returns `atlas::errc::decoding_failure`. `min` and `max` need a column type that PostgreSQL can compare that way: `bool`, for example, compiles but the server rejects it. Without `group_by()`, totals cover the whole filtered result, so selecting an aggregate together with a plain column or entity does not compile, and ordering them by a plain column returns `atlas::errc::grouping_error`.
 
 `first()` keeps a missing row apart from a NULL value: on a nullable column it returns `std::optional<std::optional<T>>`, whose outer level is empty when no row matches.
 
@@ -490,7 +490,7 @@ auto top = co_await db.select(atlas::all<app::User>(), atlas::count(&app::Post::
 ```
 
 - **Columns.** `group_by()` takes one or more member pointers or `atlas::col(...)`, and calling it again adds columns.
-- **Selecting.** PostgreSQL accepts a selected column that is grouped, inside an aggregate, or of a table whose primary key is grouped, as `app::User` is above. Any other returns `pg::errc::grouping_error`.
+- **Selecting.** PostgreSQL accepts a selected column that is grouped, inside an aggregate, or of a table whose primary key is grouped, as `app::User` is above. Any other returns `atlas::errc::grouping_error`.
 - **Filtering groups.** `having()` needs `group_by()` before it, accepts predicates on aggregates and columns, and narrows when repeated. An aggregate has the six comparison operators and is always on the left. A value is compared as the aggregate's result type, ignoring `std::optional`, so `avg` of an integer column accepts `2.5` and `count` does not.
 - **Ordering.** `order_by()` accepts an aggregate, alone or with `asc()` or `desc()`.
 
@@ -557,7 +557,7 @@ A query or view that breaks these rules does not compile.
 `update<Entity>()` and `remove<Entity>()`, without arguments, start a statement for every row that matches a filter. `execute()` returns how many rows it affected, as `std::uint64_t`; zero is a success.
 
 ```cpp
-boost::asio::awaitable<atlas::pg_expected<std::uint64_t>> deactivate_unreachable(atlas::session& db) {
+boost::asio::awaitable<atlas::expected<std::uint64_t>> deactivate_unreachable(atlas::session& db) {
     co_return co_await db.update<app::User>()
         .set(&app::User::active, false)
         .where(atlas::col(&app::User::email).is_null())
@@ -565,7 +565,7 @@ boost::asio::awaitable<atlas::pg_expected<std::uint64_t>> deactivate_unreachable
 }
 ```
 
-`set()` accepts the values a comparison does, and a nullable column also accepts `std::nullopt` and optional values. Setting a generated column returns `pg::errc::invalid_argument`.
+`set()` accepts the values a comparison does, and a nullable column also accepts `std::nullopt` and optional values. Setting a generated column returns `atlas::errc::invalid_argument`.
 
 `execute()` does not compile without a filter. To change a whole table, ask for it with `all_rows()` in place of `where()`:
 
@@ -614,7 +614,7 @@ ATLAS_BENCH_CONNINFO='host=127.0.0.1 dbname=atlas_test user=atlas' ./build/bench
 Starting a transaction checks out and pins one connection. CRUD and queries inside the transaction must use the returned handle.
 
 ```cpp
-boost::asio::awaitable<atlas::pg_expected<void>> rename_user(
+boost::asio::awaitable<atlas::expected<void>> rename_user(
     atlas::session& db,
     std::int64_t id) {
     auto started = co_await db.transaction();
@@ -640,7 +640,7 @@ boost::asio::awaitable<atlas::pg_expected<void>> rename_user(
 
 If an active transaction handle is destroyed before `commit()`, Atlas schedules a rollback and returns the connection only after cleanup. Explicit `rollback()` and named savepoint operations are also available.
 
-While a session transaction is active, CRUD and queries through the parent session return `pg::errc::invalid_state`. This prevents operations in one logical transaction from silently using unrelated pooled connections. Nested `session::transaction()` calls are rejected; use `savepoint()`, `rollback_to()`, and `release_savepoint()` on the transaction handle instead.
+While a session transaction is active, CRUD and queries through the parent session return `atlas::errc::invalid_state`. This prevents operations in one logical transaction from silently using unrelated pooled connections. Nested `session::transaction()` calls are rejected; use `savepoint()`, `rollback_to()`, and `release_savepoint()` on the transaction handle instead.
 
 ### Isolation level and access mode
 
@@ -660,20 +660,28 @@ auto tx = co_await db.transaction({
 
 An option left unset keeps the server's default. The settings are sent with `BEGIN` and apply to that transaction only. `database::begin()` and `pool::begin()` accept them too.
 
-A write in a read-only transaction returns `pg::errc::read_only_transaction`. As after any failed statement, the transaction then accepts nothing until it is rolled back.
+A write in a read-only transaction returns `atlas::errc::read_only_transaction`. As after any failed statement, the transaction then accepts nothing until it is rolled back.
 
-Under `repeatable_read` and `serializable`, PostgreSQL can refuse a statement, or the commit itself, with `pg::errc::serialization_failure`. Nothing was saved, so run the whole transaction again, reads included. If a statement failed, roll back or destroy the handle first; a failed commit has already ended the transaction, and its handle returns `pg::errc::invalid_state` from then on. `pg::error::is_retryable()` is true for this error.
+Under `repeatable_read` and `serializable`, PostgreSQL can refuse a statement, or the commit itself, with `atlas::errc::serialization_failure`. Nothing was saved, so run the whole transaction again, reads included. If a statement failed, roll back or destroy the handle first; a failed commit has already ended the transaction, and its handle returns `atlas::errc::invalid_state` from then on. `atlas::error::is_retryable()` is true for this error.
 
 ## Errors
 
-`pg::error` carries a `pg::errc` code, the SQLSTATE, and the server's diagnostics: `severity`, `detail`, `hint`, `schema_name`, `table_name`, `column_name`, and `constraint_name`. A diagnostic is empty when PostgreSQL did not report it.
+The result of an operation is an `atlas::expected<T>`, which is `std::expected<T, atlas::error>`. `atlas::error` carries an `atlas::errc` code, the SQLSTATE, and the server's diagnostics: `severity`, `detail`, `hint`, `schema_name`, `table_name`, `column_name`, and `constraint_name`. A diagnostic is empty when PostgreSQL did not report it.
+
+The names in `atlas/error.hpp` do not say which database is behind them, so an application can use them in its own functions. They are the types `atlas::pg::error` and `atlas::pg::errc`, whose names still work, as `atlas::pg_expected<T>` does, and fields such as `sqlstate` hold what PostgreSQL sent.
 
 ```cpp
 auto inserted = co_await db.insert(user);
-if (!inserted && inserted.error().code == atlas::pg::errc::unique_violation) {
+if (!inserted && inserted.error().code == atlas::errc::unique_violation) {
     handle_conflict(inserted.error().constraint_name);
 }
 ```
+
+Write these names with their namespace, as here. Three kinds of code do not compile until the name has the one it means, such as `atlas::` or `std::`:
+
+- code that has `using namespace atlas;` and also takes `error`, `errc` or `expected` from another `using namespace`, such as `std`, `boost::asio` or `boost::system`;
+- code that has `using namespace atlas;` and declares one of the three names itself in the global namespace;
+- a specialization such as `struct atlas::postgres_codec<Email>` that writes `expected<T, E>` or `errc` for the ones in `std`. Names inside it are looked up in `atlas` first, even without `using namespace atlas;`.
 
 ## Codecs
 
@@ -685,10 +693,10 @@ The public customization point is `atlas::postgres_codec<T>`. Built-in text code
 - `std::optional<T>` and SQL `NULL`;
 - `atlas::pg_uuid`;
 - `std::vector<std::uint8_t>`;
-- `std::chrono::system_clock::time_point`, within the years 1 to 9999. Writing any other year returns `pg::errc::invalid_argument`;
+- `std::chrono::system_clock::time_point`, within the years 1 to 9999. Writing any other year returns `atlas::errc::invalid_argument`;
 - enums through their underlying integral type, as [Enums](#enums) explains.
 
-Encoding and decoding return `std::expected`; malformed data and an unexpected SQL `NULL` are reported as `pg::errc::decoding_failure` instead of throwing. So are `infinity` and the years that a timestamp cannot have, with the reason in the message. To read those, use your own type with a `postgres_codec`.
+Encoding and decoding return `atlas::expected`; malformed data and an unexpected SQL `NULL` are reported as `atlas::errc::decoding_failure` instead of throwing. So are `infinity` and the years that a timestamp cannot have, with the reason in the message. To read those, use your own type with a `postgres_codec`.
 
 A domain type can opt in by specializing the codec independently from its table mapping:
 
@@ -700,12 +708,12 @@ struct Email {
 template<>
 struct atlas::postgres_codec<Email> {
     static auto encode(const Email& email)
-        -> std::expected<std::optional<std::string>, atlas::pg::error> {
+        -> atlas::expected<std::optional<std::string>> {
         return email.value;
     }
 
     static auto decode(std::optional<std::string_view> text)
-        -> std::expected<Email, atlas::pg::error> {
+        -> atlas::expected<Email> {
         auto value = atlas::postgres_codec<std::string>::decode(text);
         if (!value) {
             return std::unexpected(value.error());
