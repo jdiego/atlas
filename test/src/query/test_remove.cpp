@@ -62,9 +62,8 @@ ut::suite<"query/remove"> remove_suite = [] {
     "where() with eq predicate changes predicate type"_test = [] {
         auto q = atlas::remove<User>().where(atlas::eq(&User::id, 1));
 
-        using expected_pred_t = atlas::eq_expr<
-            atlas::column_ref<User, int32_t>,
-            atlas::literal<int>>;
+        using expected_pred_t =
+            atlas::comparison_expr<atlas::comparison_op::eq, atlas::column_ref<User, int32_t>, atlas::literal<int>>;
         static_assert(std::is_same_v<decltype(q.where_pred), expected_pred_t>);
 
         expect(q.where_pred.lhs.ptr == &User::id);

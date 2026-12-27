@@ -88,7 +88,7 @@ struct join_clause {
 //
 //   atlas::eq(&Post::user_id, &User::id)
 //
-// which creates an eq_expr<column_ref<Post, int32_t>, column_ref<User, int32_t>>.
+// which creates a comparison_expr with a column_ref on each side.
 // serialize_predicate in sql_serialize.hpp detects when both sides are
 // column_ref and emits "tbl1.col1 = tbl2.col2" with no parameter placeholder.
 

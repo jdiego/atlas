@@ -37,62 +37,22 @@ struct aggregate_order {
 } // namespace detail
 
 // ---------------------------------------------------------------------------
-// Aggregate node templates
+// Aggregate nodes
 // ColRef is always column_ref<Entity, T>.
 // ---------------------------------------------------------------------------
 
-template <typename ColRef>
-struct count_expr {
+enum class aggregate_function : std::uint8_t { count, sum, avg, min, max };
+
+template <aggregate_function Function, typename ColRef>
+struct aggregate_expr {
+    static constexpr aggregate_function function = Function;
+
     ColRef col;
 
-    [[nodiscard]] constexpr auto asc() const -> detail::aggregate_order<count_expr> {
+    [[nodiscard]] constexpr auto asc() const -> detail::aggregate_order<aggregate_expr> {
         return {*this, true};
     }
-    [[nodiscard]] constexpr auto desc() const -> detail::aggregate_order<count_expr> {
-        return {*this, false};
-    }
-};
-template <typename ColRef>
-struct sum_expr {
-    ColRef col;
-
-    [[nodiscard]] constexpr auto asc() const -> detail::aggregate_order<sum_expr> {
-        return {*this, true};
-    }
-    [[nodiscard]] constexpr auto desc() const -> detail::aggregate_order<sum_expr> {
-        return {*this, false};
-    }
-};
-template <typename ColRef>
-struct avg_expr {
-    ColRef col;
-
-    [[nodiscard]] constexpr auto asc() const -> detail::aggregate_order<avg_expr> {
-        return {*this, true};
-    }
-    [[nodiscard]] constexpr auto desc() const -> detail::aggregate_order<avg_expr> {
-        return {*this, false};
-    }
-};
-template <typename ColRef>
-struct min_expr {
-    ColRef col;
-
-    [[nodiscard]] constexpr auto asc() const -> detail::aggregate_order<min_expr> {
-        return {*this, true};
-    }
-    [[nodiscard]] constexpr auto desc() const -> detail::aggregate_order<min_expr> {
-        return {*this, false};
-    }
-};
-template <typename ColRef>
-struct max_expr {
-    ColRef col;
-
-    [[nodiscard]] constexpr auto asc() const -> detail::aggregate_order<max_expr> {
-        return {*this, true};
-    }
-    [[nodiscard]] constexpr auto desc() const -> detail::aggregate_order<max_expr> {
+    [[nodiscard]] constexpr auto desc() const -> detail::aggregate_order<aggregate_expr> {
         return {*this, false};
     }
 };
@@ -116,16 +76,8 @@ namespace detail {
 template <typename T>
 struct is_aggregate_impl : std::false_type {};
 
-template <typename C>
-struct is_aggregate_impl<count_expr<C>> : std::true_type {};
-template <typename C>
-struct is_aggregate_impl<sum_expr<C>> : std::true_type {};
-template <typename C>
-struct is_aggregate_impl<avg_expr<C>> : std::true_type {};
-template <typename C>
-struct is_aggregate_impl<min_expr<C>> : std::true_type {};
-template <typename C>
-struct is_aggregate_impl<max_expr<C>> : std::true_type {};
+template <aggregate_function Function, typename C>
+struct is_aggregate_impl<aggregate_expr<Function, C>> : std::true_type {};
 template <>
 struct is_aggregate_impl<count_star_expr> : std::true_type {};
 
@@ -155,30 +107,26 @@ struct aggregate_result<count_star_expr> {
 };
 
 template <typename Column>
-struct aggregate_result<count_expr<Column>> {
+struct aggregate_result<aggregate_expr<aggregate_function::count, Column>> {
     using type = std::int64_t;
 };
 
 // PostgreSQL returns NULL from the aggregates below when no row matches. A
 // nullable column adds no second level: a result of NULL has one meaning.
-template <typename Column>
-struct aggregate_result<min_expr<Column>> {
+template <aggregate_function Function, typename Column>
+    requires(Function == aggregate_function::min || Function == aggregate_function::max)
+struct aggregate_result<aggregate_expr<Function, Column>> {
     using type = std::optional<comparison_type_t<typename Column::value_type>>;
 };
 
 template <typename Column>
-struct aggregate_result<max_expr<Column>> {
-    using type = std::optional<comparison_type_t<typename Column::value_type>>;
-};
-
-template <typename Column>
-struct aggregate_result<sum_expr<Column>> {
+struct aggregate_result<aggregate_expr<aggregate_function::sum, Column>> {
     using summed = comparison_type_t<typename Column::value_type>;
     using type = std::optional<std::conditional_t<std::integral<summed>, std::int64_t, summed>>;
 };
 
 template <typename Column>
-struct aggregate_result<avg_expr<Column>> {
+struct aggregate_result<aggregate_expr<aggregate_function::avg, Column>> {
     using type = std::optional<double>;
 };
 
@@ -210,8 +158,8 @@ template <typename Node>
 // ---------------------------------------------------------------------------
 
 template <typename Entity, typename T>
-constexpr auto count(T Entity::*col) -> count_expr<column_ref<Entity, T>> {
-    return count_expr<column_ref<Entity, T>>{column_ref<Entity, T>{col}};
+constexpr auto count(T Entity::*col) -> aggregate_expr<aggregate_function::count, column_ref<Entity, T>> {
+    return {column_ref<Entity, T>{col}};
 }
 
 // ---------------------------------------------------------------------------
@@ -227,20 +175,19 @@ constexpr auto count() -> count_star_expr {
 // ---------------------------------------------------------------------------
 
 template <typename Entity, typename T>
-constexpr auto sum(T Entity::*col) -> sum_expr<column_ref<Entity, T>> {
+constexpr auto sum(T Entity::*col) -> aggregate_expr<aggregate_function::sum, column_ref<Entity, T>> {
     static_assert(detail::numeric_column<T>, "sum() and avg() require a numeric column");
-    return sum_expr<column_ref<Entity, T>>{column_ref<Entity, T>{col}};
+    return {column_ref<Entity, T>{col}};
 }
-
 
 // ---------------------------------------------------------------------------
 // Factory: avg(member_ptr)
 // ---------------------------------------------------------------------------
 
 template <typename Entity, typename T>
-constexpr auto avg(T Entity::*col) -> avg_expr<column_ref<Entity, T>> {
+constexpr auto avg(T Entity::*col) -> aggregate_expr<aggregate_function::avg, column_ref<Entity, T>> {
     static_assert(detail::numeric_column<T>, "sum() and avg() require a numeric column");
-    return avg_expr<column_ref<Entity, T>>{column_ref<Entity, T>{col}};
+    return {column_ref<Entity, T>{col}};
 }
 
 // ---------------------------------------------------------------------------
@@ -248,8 +195,8 @@ constexpr auto avg(T Entity::*col) -> avg_expr<column_ref<Entity, T>> {
 // ---------------------------------------------------------------------------
 
 template <typename Entity, typename T>
-constexpr auto min(T Entity::*col) -> min_expr<column_ref<Entity, T>> {
-    return min_expr<column_ref<Entity, T>>{column_ref<Entity, T>{col}};
+constexpr auto min(T Entity::*col) -> aggregate_expr<aggregate_function::min, column_ref<Entity, T>> {
+    return {column_ref<Entity, T>{col}};
 }
 
 // ---------------------------------------------------------------------------
@@ -257,10 +204,9 @@ constexpr auto min(T Entity::*col) -> min_expr<column_ref<Entity, T>> {
 // ---------------------------------------------------------------------------
 
 template <typename Entity, typename T>
-constexpr auto max(T Entity::*col) -> max_expr<column_ref<Entity, T>> {
-    return max_expr<column_ref<Entity, T>>{column_ref<Entity, T>{col}};
+constexpr auto max(T Entity::*col) -> aggregate_expr<aggregate_function::max, column_ref<Entity, T>> {
+    return {column_ref<Entity, T>{col}};
 }
-
 
 // ---------------------------------------------------------------------------
 // Tagged column_ref overloads for self-join aggregates
@@ -272,29 +218,29 @@ constexpr auto max(T Entity::*col) -> max_expr<column_ref<Entity, T>> {
 // emits "COUNT(m.id)".
 
 template <typename E, typename T, typename Tag>
-constexpr auto count(column_ref<E, T, Tag> c) -> count_expr<column_ref<E, T, Tag>> {
+constexpr auto count(column_ref<E, T, Tag> c) -> aggregate_expr<aggregate_function::count, column_ref<E, T, Tag>> {
     return {c};
 }
 
 template <typename E, typename T, typename Tag>
-constexpr auto sum(column_ref<E, T, Tag> c) -> sum_expr<column_ref<E, T, Tag>> {
+constexpr auto sum(column_ref<E, T, Tag> c) -> aggregate_expr<aggregate_function::sum, column_ref<E, T, Tag>> {
     static_assert(detail::numeric_column<T>, "sum() and avg() require a numeric column");
     return {c};
 }
 
 template <typename E, typename T, typename Tag>
-constexpr auto avg(column_ref<E, T, Tag> c) -> avg_expr<column_ref<E, T, Tag>> {
+constexpr auto avg(column_ref<E, T, Tag> c) -> aggregate_expr<aggregate_function::avg, column_ref<E, T, Tag>> {
     static_assert(detail::numeric_column<T>, "sum() and avg() require a numeric column");
     return {c};
 }
 
 template <typename E, typename T, typename Tag>
-constexpr auto min(column_ref<E, T, Tag> c) -> min_expr<column_ref<E, T, Tag>> {
+constexpr auto min(column_ref<E, T, Tag> c) -> aggregate_expr<aggregate_function::min, column_ref<E, T, Tag>> {
     return {c};
 }
 
 template <typename E, typename T, typename Tag>
-constexpr auto max(column_ref<E, T, Tag> c) -> max_expr<column_ref<E, T, Tag>> {
+constexpr auto max(column_ref<E, T, Tag> c) -> aggregate_expr<aggregate_function::max, column_ref<E, T, Tag>> {
     return {c};
 }
 
@@ -308,32 +254,38 @@ constexpr auto max(column_ref<E, T, Tag> c) -> max_expr<column_ref<E, T, Tag>> {
 
 template <is_aggregate Aggregate, typename V>
 [[nodiscard]] constexpr auto operator==(Aggregate aggregate, V &&val) {
-    return detail::compare_as<eq_expr, detail::aggregate_result_t<Aggregate>>(aggregate, std::forward<V>(val));
+    return detail::compare_as<comparison_op::eq, detail::aggregate_result_t<Aggregate>>(aggregate,
+                                                                                        std::forward<V>(val));
 }
 
 template <is_aggregate Aggregate, typename V>
 [[nodiscard]] constexpr auto operator!=(Aggregate aggregate, V &&val) {
-    return detail::compare_as<ne_expr, detail::aggregate_result_t<Aggregate>>(aggregate, std::forward<V>(val));
+    return detail::compare_as<comparison_op::ne, detail::aggregate_result_t<Aggregate>>(aggregate,
+                                                                                        std::forward<V>(val));
 }
 
 template <is_aggregate Aggregate, typename V>
 [[nodiscard]] constexpr auto operator<(Aggregate aggregate, V &&val) {
-    return detail::compare_as<lt_expr, detail::aggregate_result_t<Aggregate>>(aggregate, std::forward<V>(val));
+    return detail::compare_as<comparison_op::lt, detail::aggregate_result_t<Aggregate>>(aggregate,
+                                                                                        std::forward<V>(val));
 }
 
 template <is_aggregate Aggregate, typename V>
 [[nodiscard]] constexpr auto operator<=(Aggregate aggregate, V &&val) {
-    return detail::compare_as<lte_expr, detail::aggregate_result_t<Aggregate>>(aggregate, std::forward<V>(val));
+    return detail::compare_as<comparison_op::lte, detail::aggregate_result_t<Aggregate>>(aggregate,
+                                                                                         std::forward<V>(val));
 }
 
 template <is_aggregate Aggregate, typename V>
 [[nodiscard]] constexpr auto operator>(Aggregate aggregate, V &&val) {
-    return detail::compare_as<gt_expr, detail::aggregate_result_t<Aggregate>>(aggregate, std::forward<V>(val));
+    return detail::compare_as<comparison_op::gt, detail::aggregate_result_t<Aggregate>>(aggregate,
+                                                                                        std::forward<V>(val));
 }
 
 template <is_aggregate Aggregate, typename V>
 [[nodiscard]] constexpr auto operator>=(Aggregate aggregate, V &&val) {
-    return detail::compare_as<gte_expr, detail::aggregate_result_t<Aggregate>>(aggregate, std::forward<V>(val));
+    return detail::compare_as<comparison_op::gte, detail::aggregate_result_t<Aggregate>>(aggregate,
+                                                                                         std::forward<V>(val));
 }
 
 } // namespace atlas
