@@ -84,17 +84,13 @@ atlas_add_migrations(
 )
 
 # ######################################################################################################################
-# Enable compiler warnings
+# Enable compiler warnings on the test targets. The libraries get theirs from set_project_warnings().
 # ######################################################################################################################
 if(NOT TEST_USE_INSTALLED_VERSION)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-        target_compile_options(${MODULE_NAME} PRIVATE -Wall -Wpedantic -Wextra -Werror)
-        target_compile_options(${MODULE_NAME}_migrate PRIVATE -Wall -Wpedantic -Wextra -Werror)
         target_compile_options(${TEST_SUITE} PRIVATE -Wall -Wpedantic -Wextra -Werror)
         target_compile_options(atlas_test_migrations PRIVATE -Wall -Wpedantic -Wextra -Werror)
     elseif(MSVC)
-        target_compile_options(${MODULE_NAME} PRIVATE /W4 /WX)
-        target_compile_options(${MODULE_NAME}_migrate PRIVATE /W4 /WX)
         target_compile_options(${TEST_SUITE} PRIVATE /W4 /WX)
     endif()
 endif()

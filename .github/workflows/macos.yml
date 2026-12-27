@@ -19,9 +19,11 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v4
 
-      - uses: actions/cache@v4
+      - &cpm-cache
+        uses: actions/cache@v4
         with:
           path: "**/cpm_modules"
           key: ${{ github.workflow }}-cpm-modules-${{ hashFiles('**/CMakeLists.txt', '**/*.cmake') }}
@@ -43,6 +45,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=$LLVM_PREFIX/bin/clang++ \
             -D${PROJECT_NAME}_ENABLE_TESTING=ON \
             -D${PROJECT_NAME}_ENABLE_STANDALONE=ON \
+            -D${PROJECT_NAME}_WARNINGS_AS_ERRORS=ON \
             -D${PROJECT_NAME}_CONSUMER_BUILD_JOBS=2 \
             -D${PROJECT_NAME}_CASE_JOBS=3
 
@@ -55,3 +58,41 @@ jobs:
 
       - name: Install
         run: cmake --build build --target install --config $BUILD_TYPE
+
+  # The compiler that comes with Xcode, which SPEC-0008 supports. The default Xcode
+  # of this image has Apple Clang 21; an older one stops at the configure step.
+  apple-clang:
+    runs-on: macos-26
+    timeout-minutes: 20
+
+    steps:
+      - *checkout
+      - *cpm-cache
+
+      - name: Install dependencies
+        run: |
+          brew update
+          brew install boost pkg-config libpq
+          LIBPQ_PKGCONFIG_DIR="$(brew --prefix libpq)/lib/pkgconfig"
+          echo "PKG_CONFIG_PATH=${LIBPQ_PKGCONFIG_DIR}${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}" >> "$GITHUB_ENV"
+
+      - name: Show the compiler
+        run: /usr/bin/clang++ --version
+
+      - name: Configure
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
+            -DCMAKE_C_COMPILER=/usr/bin/clang \
+            -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+            -D${PROJECT_NAME}_ENABLE_TESTING=ON \
+            -D${PROJECT_NAME}_ENABLE_STANDALONE=ON \
+            -D${PROJECT_NAME}_WARNINGS_AS_ERRORS=ON \
+            -D${PROJECT_NAME}_CONSUMER_BUILD_JOBS=2 \
+            -D${PROJECT_NAME}_CASE_JOBS=3
+
+      - name: Build
+        run: cmake --build build --config $BUILD_TYPE -j"$(sysctl -n hw.logicalcpu)"
+
+      - name: Test
+        run: ctest --test-dir build -C $BUILD_TYPE --output-on-failure

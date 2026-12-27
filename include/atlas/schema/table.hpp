@@ -29,10 +29,10 @@ struct table_column {
     using tuple_type = std::tuple<Columns...>;
 
     constexpr table_column(
-        std::string_view name,
-        const tuple_type& columns,
-        std::size_t index) noexcept
-        : name(name), columns(&columns), index(index) {}
+        std::string_view column_name,
+        const tuple_type& all_columns,
+        std::size_t column_index) noexcept
+        : name(column_name), columns(&all_columns), index(column_index) {}
 
     template<typename Constraint>
     [[nodiscard]] constexpr auto has_constraint() const noexcept -> bool {

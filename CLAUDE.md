@@ -19,6 +19,7 @@ ctest --preset dev                                              # everything; bu
 
 CI is stricter than a local macOS build:
 - Ubuntu uses GCC 16 and Boost 1.83; macOS uses Homebrew's newer Boost. Boost 1.83 mishandles cancellation inside a nested `co_spawn(..., use_awaitable)`: the exception escapes `io_context::run()` and the parent never resumes. Don't rely on cancellation crossing that boundary, even if it passes on macOS.
+- A warning in `src/` or in a header it uses stops the CI build, but not a local one. Use the `warnings-as-errors` preset to get the same locally. Some of the warnings exist only in GCC.
 - Configuring needs GCC 16, Clang 21 or Apple Clang 21, CMake 3.30 (4.3 with Apple Clang) and libpq 18, or newer. `cmake/CompilerBaseline.cmake` rejects compilers without C++26 structured binding packs.
 - Homebrew does not put libpq on pkg-config's search path. If `libpq>=18` is not found, set `PKG_CONFIG_PATH=/opt/homebrew/opt/postgresql@18/lib/postgresql/pkgconfig` for both `cmake` and `ctest`.
 

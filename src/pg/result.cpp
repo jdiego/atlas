@@ -92,7 +92,7 @@ result::~result() = default;
 result::result(result &&) noexcept = default;
 auto result::operator=(result &&) noexcept -> result & = default;
 
-result::result(std::unique_ptr<impl> impl) noexcept : impl_(std::move(impl)) {
+result::result(std::unique_ptr<impl> state) noexcept : impl_(std::move(state)) {
 }
 
 auto result::empty() const noexcept -> bool {
@@ -252,7 +252,7 @@ auto result::column_type(std::size_t col) const -> std::expected<oid, error> {
         return std::unexpected(std::move(column_index.error()));
     }
 
-    return static_cast<oid>(PQftype(impl_->handle.get(), *column_index));
+    return PQftype(impl_->handle.get(), *column_index);
 }
 
 auto result::date_style() const noexcept -> std::string_view {

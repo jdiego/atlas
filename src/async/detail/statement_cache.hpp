@@ -125,7 +125,8 @@ private:
             splitmix64(static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
         mixed =
             splitmix64(mixed ^ static_cast<std::uint64_t>(std::chrono::system_clock::now().time_since_epoch().count()));
-        mixed = splitmix64(mixed ^ static_cast<std::uint64_t>(std::bit_cast<std::uintptr_t>(salt)));
+        const std::uint64_t address = std::bit_cast<std::uintptr_t>(salt);
+        mixed = splitmix64(mixed ^ address);
         return splitmix64(mixed ^ drawn.fetch_add(1, std::memory_order_relaxed));
     }
 

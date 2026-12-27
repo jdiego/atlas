@@ -232,7 +232,7 @@ connection::~connection() = default;
 connection::connection(connection &&) noexcept = default;
 auto connection::operator=(connection &&) noexcept -> connection & = default;
 
-connection::connection(std::unique_ptr<impl> impl) noexcept : impl_(std::move(impl)) {
+connection::connection(std::unique_ptr<impl> state) noexcept : impl_(std::move(state)) {
 }
 
 auto connection::connect(std::string_view conninfo) -> std::expected<connection, error> {
