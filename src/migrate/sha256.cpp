@@ -78,7 +78,8 @@ auto sha256_hex(std::string_view text) -> std::string {
     while (end.size() % block_size != block_size - length_size) {
         end.push_back('\0');
     }
-    const auto bits = static_cast<std::uint64_t>(text.size()) * 8;
+    const std::uint64_t bytes = text.size();
+    const auto bits = bytes * 8;
     for (std::size_t index = length_size; index > 0; --index) {
         end.push_back(static_cast<char>((bits >> ((index - 1) * 8)) & 0xFFU));
     }
