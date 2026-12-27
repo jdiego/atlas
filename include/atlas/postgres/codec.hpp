@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -526,14 +527,22 @@ template <postgres_result T, typename Result>
         if (!decoded && !style.empty() && !pg::detail::is_iso_date_style(style)) {
             const auto type = result.column_type(column);
             if (type && (*type == timestamp_oid || *type == timestamptz_oid)) {
-                auto failure = std::move(decoded.error());
-                failure.message += " (atlas needs the ISO DateStyle, but the connection has \"" + std::string{style} +
-                                   "\")";
-                return std::unexpected(std::move(failure));
+                decoded.error().message +=
+                    " (atlas needs the ISO DateStyle, but the connection has \"" + std::string{style} + "\")";
             }
         }
     }
     return decoded;
+}
+
+// Calls visit(column) for each column of a table, in declaration order, and stops
+// at the first error, which it returns.
+template <typename Entity, typename... Columns, typename Visit>
+[[nodiscard]] auto try_for_each_column(const table_t<Entity, Columns...> &table, Visit visit)
+    -> std::expected<void, pg::error> {
+    std::expected<void, pg::error> visited{};
+    std::apply([&](const auto &...columns) { (void)((visited = visit(columns)).has_value() && ...); }, table.columns);
+    return visited;
 }
 
 } // namespace detail
@@ -544,28 +553,22 @@ template <typename Entity, typename Result, typename... Columns>
 [[nodiscard]] auto decode_row(const Result &result, std::size_t row, const table_t<Entity, Columns...> &table,
                               std::size_t first_column = 0) -> std::expected<Entity, pg::error> {
     Entity entity{};
-    std::optional<pg::error> failure;
-    std::size_t column_index = first_column;
+    std::size_t next_index = first_column;
 
-    table.for_each_column([&](const auto &column) {
-        const auto current_index = column_index++;
-        if (failure) {
-            return;
-        }
+    const auto decoded_all =
+        detail::try_for_each_column(table, [&](const auto &column) -> std::expected<void, pg::error> {
+            using member_type = typename std::remove_cvref_t<decltype(column)>::member_type;
+            static_assert(postgres_result<member_type>, "mapped member type has no PostgreSQL result codec");
 
-        using member_type = typename std::remove_cvref_t<decltype(column)>::member_type;
-        static_assert(postgres_result<member_type>, "mapped member type has no PostgreSQL result codec");
-
-        auto decoded = detail::decode_result_cell<member_type>(result, row, current_index);
-        if (!decoded) {
-            failure = decoded.error();
-            return;
-        }
-        column.set(entity, std::move(*decoded));
-    });
-
-    if (failure) {
-        return std::unexpected(std::move(*failure));
+            auto decoded = detail::decode_result_cell<member_type>(result, row, next_index++);
+            if (!decoded) {
+                return std::unexpected(decoded.error());
+            }
+            column.set(entity, std::move(*decoded));
+            return {};
+        });
+    if (!decoded_all) {
+        return std::unexpected(decoded_all.error());
     }
     return entity;
 }
@@ -578,27 +581,22 @@ template <typename Entity, typename Result, typename... Columns>
     -> std::expected<std::optional<Entity>, pg::error> {
     constexpr bool has_primary_key = (Columns::template has_constraint<primary_key_t>() || ...);
     bool missing = true;
-    std::optional<pg::error> failure;
-    std::size_t column_index = first_column;
+    std::size_t next_index = first_column;
 
-    table.for_each_column([&](const auto &column) {
-        const auto current_index = column_index++;
+    const auto read_all = detail::try_for_each_column(table, [&](const auto &column) -> std::expected<void, pg::error> {
+        const auto current_index = next_index++;
         using column_type = std::remove_cvref_t<decltype(column)>;
         if constexpr (!has_primary_key || column_type::template has_constraint<primary_key_t>()) {
-            if (failure) {
-                return;
-            }
-            auto cell = detail::result_cell(result, row, current_index);
+            const auto cell = detail::result_cell(result, row, current_index);
             if (!cell) {
-                failure = cell.error();
-                return;
+                return std::unexpected(cell.error());
             }
             missing = missing && !cell->has_value();
         }
+        return {};
     });
-
-    if (failure) {
-        return std::unexpected(std::move(*failure));
+    if (!read_all) {
+        return std::unexpected(read_all.error());
     }
     if (missing) {
         return std::optional<Entity>{};

@@ -114,19 +114,14 @@ template<typename Entity>
     sql_command command;
     std::string columns;
     std::string values;
-    std::optional<pg::error> failure;
     bool first = true;
 
-    table.for_each_column([&](const auto &column) {
+    const auto bound = try_for_each_column(table, [&](const auto &column) -> std::expected<void, pg::error> {
         using column_type = std::remove_cvref_t<decltype(column)>;
         if constexpr (!column_type::template has_constraint<generated_t>()) {
-            if (failure) {
-                return;
-            }
-            auto placeholder = append_parameter(command.parameters, column.get(entity));
+            const auto placeholder = append_parameter(command.parameters, column.get(entity));
             if (!placeholder) {
-                failure = placeholder.error();
-                return;
+                return std::unexpected(placeholder.error());
             }
             if (!first) {
                 columns += ", ";
@@ -136,10 +131,10 @@ template<typename Entity>
             values += *placeholder;
             first = false;
         }
+        return {};
     });
-
-    if (failure) {
-        return std::unexpected(std::move(*failure));
+    if (!bound) {
+        return std::unexpected(bound.error());
     }
 
     if (first) {
@@ -177,28 +172,22 @@ template<typename Entity>
                   "update requires at least one non-primary, non-generated column");
 
     sql_command command;
-    std::optional<pg::error> failure;
     std::string assignments;
     sql_parameter primary_key_parameter;
     bool first = true;
 
-    table.for_each_column([&](const auto &column) {
+    const auto bound = try_for_each_column(table, [&](const auto &column) -> std::expected<void, pg::error> {
         using column_type = std::remove_cvref_t<decltype(column)>;
-        if (failure) {
-            return;
-        }
         if constexpr (column_type::template has_constraint<primary_key_t>()) {
             auto encoded = encode_parameter(column.get(entity));
             if (!encoded) {
-                failure = encoded.error();
-                return;
+                return std::unexpected(encoded.error());
             }
             primary_key_parameter = std::move(*encoded);
         } else if constexpr (!column_type::template has_constraint<generated_t>()) {
-            auto placeholder = append_parameter(command.parameters, column.get(entity));
+            const auto placeholder = append_parameter(command.parameters, column.get(entity));
             if (!placeholder) {
-                failure = placeholder.error();
-                return;
+                return std::unexpected(placeholder.error());
             }
             if (!first) {
                 assignments += ", ";
@@ -208,10 +197,10 @@ template<typename Entity>
             assignments += *placeholder;
             first = false;
         }
+        return {};
     });
-
-    if (failure) {
-        return std::unexpected(std::move(*failure));
+    if (!bound) {
+        return std::unexpected(bound.error());
     }
     // The key is encoded in its turn, so that the first value that fails is reported,
     // but the statement uses it last.
