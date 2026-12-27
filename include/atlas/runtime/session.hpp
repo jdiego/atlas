@@ -124,57 +124,51 @@ template <typename Entity>
     co_return result->rows() == 1;
 }
 
-} // namespace detail
-
-// Runs typed operations on a database.
+// The typed operations of session and session_transaction, written once. Executor is
+// the class that derives from this one, and its run() sends a statement.
 //
 // insert, find, get, update and remove read their argument before they return, so
 // it may change or be destroyed after the call. Nothing is sent until the
 // awaitable is awaited, and an argument that cannot be encoded is reported as its
-// result. The session and its database must stay alive until it finishes.
-class session {
+// result.
+template <typename Executor>
+class session_operations {
 public:
-    explicit session(database &database) noexcept : database_{&database} {
-    }
-
-    session(const session &) = delete;
-    auto operator=(const session &) -> session & = delete;
-
     template<mapped_entity Entity>
     [[nodiscard]] auto insert(const Entity &entity) -> pg_awaitable<Entity> {
-        return detail::read_inserted<Entity>(run(detail::make_insert_command(entity)));
+        return read_inserted<Entity>(executor().run(make_insert_command(entity)));
     }
 
     template<mapped_entity Entity, typename Key>
     [[nodiscard]] auto find(const Key &key) -> pg_awaitable<std::optional<Entity>> {
-        return detail::read_found<Entity>(run(detail::make_find_command<Entity>(key)));
+        return read_found<Entity>(executor().run(make_find_command<Entity>(key)));
     }
 
     template<mapped_entity Entity, typename Key>
     [[nodiscard]] auto get(const Key &key) -> pg_awaitable<Entity> {
-        return detail::require_found<Entity>(find<Entity>(key));
+        return require_found<Entity>(find<Entity>(key));
     }
 
     template<mapped_entity Entity>
     [[nodiscard]] auto update(const Entity &entity) -> pg_awaitable<void> {
-        return detail::require_updated(run(detail::make_update_command(entity)));
+        return require_updated(executor().run(make_update_command(entity)));
     }
 
     template<mapped_entity Entity, typename Key>
     [[nodiscard]] auto remove(const Key &key) -> pg_awaitable<bool> {
-        return detail::read_removed(run(detail::make_remove_command<Entity>(key)));
+        return read_removed(executor().run(make_remove_command<Entity>(key)));
     }
 
     template<mapped_entity Entity>
     [[nodiscard]] auto remove(const Entity &entity) -> pg_awaitable<bool> {
-        return detail::read_removed(run(detail::make_remove_command(entity)));
+        return read_removed(executor().run(make_remove_command(entity)));
     }
 
     // Starts a query for whole entities, reading from the first. With more than
     // one, each has to be joined and a row is a std::tuple. See entity_select.
     template <mapped_source First, mapped_source... Rest>
     [[nodiscard]] auto select() {
-        return detail::start_entity_select<First, Rest...>(*this);
+        return start_entity_select<First, Rest...>(executor());
     }
 
     // Starts a query for a view, whose rows are filled from its binding. See
@@ -182,7 +176,7 @@ public:
     template <mapped_view View>
         requires(!mapped_entity<View>)
     [[nodiscard]] auto select() {
-        return detail::start_view_select<View>(*this);
+        return start_view_select<View>(executor());
     }
 
     // Starts a query for columns and aggregates. One expression gives rows of its
@@ -190,26 +184,50 @@ public:
     template<typename... Expressions>
         requires(sizeof...(Expressions) > 0)
     [[nodiscard]] auto select(Expressions &&...expressions) {
-        return detail::start_select(*this, std::forward<Expressions>(expressions)...);
+        return start_select(executor(), std::forward<Expressions>(expressions)...);
     }
 
     // Starts an UPDATE of the rows a filter matches. See entity_update.
     template<mapped_entity Entity>
     [[nodiscard]] auto update() {
-        return entity_update<Entity, session, update_query<Entity>>{*this, atlas::update<Entity>()};
+        return entity_update<Entity, Executor, update_query<Entity>>{executor(), atlas::update<Entity>()};
     }
 
     // Starts a DELETE of the rows a filter matches. See entity_remove.
     template<mapped_entity Entity>
     [[nodiscard]] auto remove() {
-        return entity_remove<Entity, session, remove_query<Entity>>{*this, atlas::remove<Entity>()};
+        return entity_remove<Entity, Executor, remove_query<Entity>>{executor(), atlas::remove<Entity>()};
     }
+
+private:
+    friend Executor;
+
+    session_operations() = default;
+
+    [[nodiscard]] auto executor() noexcept -> Executor & {
+        return static_cast<Executor &>(*this);
+    }
+};
+
+} // namespace detail
+
+// Runs typed operations on a database. They are in detail::session_operations,
+// which also says when they read their arguments. The session and its database must
+// stay alive until the awaitable of each operation finishes.
+class session : public detail::session_operations<session> {
+public:
+    explicit session(database &database) noexcept : database_{&database} {
+    }
+
+    session(const session &) = delete;
+    auto operator=(const session &) -> session & = delete;
 
     // Starts a transaction and pins the session to it. See transaction_options.
     [[nodiscard]] auto transaction(transaction_options options = {}) -> pg_awaitable<session_transaction>;
 
 private:
     friend class session_transaction;
+    friend class detail::session_operations<session>;
     template <mapped_entity, typename, typename, from_origin, typename>
     friend class entity_select;
     template<mapped_entity, typename, typename, statement_scope>
@@ -244,7 +262,7 @@ private:
 //
 // Arguments are read as in session. The handle must stay alive, and must not be
 // moved, until the awaitable of each operation finishes.
-class session_transaction {
+class session_transaction : public detail::session_operations<session_transaction> {
 public:
     session_transaction(const session_transaction &) = delete;
     auto operator=(const session_transaction &) -> session_transaction & = delete;
@@ -255,71 +273,6 @@ public:
 
     ~session_transaction() {
         finish_session_scope();
-    }
-
-    template<mapped_entity Entity>
-    [[nodiscard]] auto insert(const Entity &entity) -> pg_awaitable<Entity> {
-        return detail::read_inserted<Entity>(run(detail::make_insert_command(entity)));
-    }
-
-    template<mapped_entity Entity, typename Key>
-    [[nodiscard]] auto find(const Key &key) -> pg_awaitable<std::optional<Entity>> {
-        return detail::read_found<Entity>(run(detail::make_find_command<Entity>(key)));
-    }
-
-    template<mapped_entity Entity, typename Key>
-    [[nodiscard]] auto get(const Key &key) -> pg_awaitable<Entity> {
-        return detail::require_found<Entity>(find<Entity>(key));
-    }
-
-    template<mapped_entity Entity>
-    [[nodiscard]] auto update(const Entity &entity) -> pg_awaitable<void> {
-        return detail::require_updated(run(detail::make_update_command(entity)));
-    }
-
-    template<mapped_entity Entity, typename Key>
-    [[nodiscard]] auto remove(const Key &key) -> pg_awaitable<bool> {
-        return detail::read_removed(run(detail::make_remove_command<Entity>(key)));
-    }
-
-    template<mapped_entity Entity>
-    [[nodiscard]] auto remove(const Entity &entity) -> pg_awaitable<bool> {
-        return detail::read_removed(run(detail::make_remove_command(entity)));
-    }
-
-    // Starts a query for whole entities, reading from the first. With more than
-    // one, each has to be joined and a row is a std::tuple. See entity_select.
-    template <mapped_source First, mapped_source... Rest>
-    [[nodiscard]] auto select() {
-        return detail::start_entity_select<First, Rest...>(*this);
-    }
-
-    // Starts a query for a view, whose rows are filled from its binding. See
-    // atlas/query/view.hpp, entity_select and select_without_from.
-    template <mapped_view View>
-        requires(!mapped_entity<View>)
-    [[nodiscard]] auto select() {
-        return detail::start_view_select<View>(*this);
-    }
-
-    // Starts a query for columns and aggregates. One expression gives rows of its
-    // type, several give a std::tuple. See entity_select and select_without_from.
-    template<typename... Expressions>
-        requires(sizeof...(Expressions) > 0)
-    [[nodiscard]] auto select(Expressions &&...expressions) {
-        return detail::start_select(*this, std::forward<Expressions>(expressions)...);
-    }
-
-    // Starts an UPDATE of the rows a filter matches. See entity_update.
-    template<mapped_entity Entity>
-    [[nodiscard]] auto update() {
-        return entity_update<Entity, session_transaction, update_query<Entity>>{*this, atlas::update<Entity>()};
-    }
-
-    // Starts a DELETE of the rows a filter matches. See entity_remove.
-    template<mapped_entity Entity>
-    [[nodiscard]] auto remove() {
-        return entity_remove<Entity, session_transaction, remove_query<Entity>>{*this, atlas::remove<Entity>()};
     }
 
     [[nodiscard]] auto commit() -> pg_awaitable<void> {
@@ -351,6 +304,7 @@ public:
 
 private:
     friend class session;
+    friend class detail::session_operations<session_transaction>;
     template <mapped_entity, typename, typename, from_origin, typename>
     friend class entity_select;
     template<mapped_entity, typename, typename, statement_scope>

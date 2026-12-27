@@ -3,6 +3,7 @@
 #include "atlas/runtime/crud.hpp"
 
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <string>
 
@@ -32,7 +33,36 @@ constexpr auto atlas_mapping(Ticket *) {
     return atlas::make_table<Ticket>("tickets", atlas::make_column("id", &Ticket::id, atlas::primary_key()));
 }
 
+// A key that can hold a value that cannot be encoded.
+struct Code {
+    std::int32_t value{};
+};
+
+// The key comes after one column and before another.
+struct Event {
+    std::string title{};
+    Code code{};
+    std::string place{};
+};
+
+constexpr auto atlas_mapping(Event *) {
+    return atlas::make_table<Event>("events", atlas::make_column("title", &Event::title),
+                                    atlas::make_column("code", &Event::code, atlas::primary_key()),
+                                    atlas::make_column("place", &Event::place));
+}
+
 } // namespace crud_fixture
+
+template <>
+struct atlas::postgres_codec<crud_fixture::Code> {
+    [[nodiscard]] static auto encode(const crud_fixture::Code &code)
+        -> std::expected<std::optional<std::string>, pg::error> {
+        if (code.value < 0) {
+            return std::unexpected(pg::error{"a code must not be negative", pg::errc::invalid_argument});
+        }
+        return std::optional<std::string>{std::to_string(code.value)};
+    }
+};
 
 ut::suite<"runtime/crud"> crud_suite = [] {
     using namespace ut;
@@ -68,6 +98,31 @@ ut::suite<"runtime/crud"> crud_suite = [] {
                R"(UPDATE "users" SET "name" = $1, "email" = $2, "active" = $3 WHERE "id" = $4 RETURNING "id", "name", "email", "active")");
         expect(command->parameters == atlas::sql_parameters{
                                           {"José Diego"}, {"diego@example.com"}, {"f"}, {"42"}});
+    };
+
+    "update keeps the key last in the parameters wherever its column is"_test = [] {
+        const auto command = atlas::detail::make_update_command(crud_fixture::Event{"Launch", {7}, "Natal"});
+
+        expect(command.has_value() >> fatal);
+        expect(
+            command->sql ==
+            R"(UPDATE "events" SET "title" = $1, "place" = $2 WHERE "code" = $3 RETURNING "title", "code", "place")");
+        expect(command->parameters == atlas::sql_parameters{{"Launch"}, {"Natal"}, {"7"}});
+    };
+
+    "update reports the first column whose value cannot be encoded"_test = [] {
+        const std::string text_with_nul(1, '\0');
+        const auto message = [](const crud_fixture::Event &event) -> std::string {
+            const auto command = atlas::detail::make_update_command(event);
+            return command ? "no error" : command.error().message;
+        };
+        const std::string text_error = "text parameter contains an embedded NUL byte";
+        const std::string key_error = "a code must not be negative";
+
+        expect(message({text_with_nul, {7}, ""}) == text_error);
+        expect(message({"", {-1}, ""}) == key_error);
+        expect(message({text_with_nul, {-1}, ""}) == text_error) << "a column before the key";
+        expect(message({"", {-1}, text_with_nul}) == key_error) << "a column after the key";
     };
 
     "remove binds the primary key and reports affected rows through RETURNING"_test = [] {

@@ -12,6 +12,7 @@
 #include <expected>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -32,6 +33,17 @@ struct crud_table_traits<table_t<Entity, Columns...>> {
 
 template<typename Table>
 inline constexpr std::size_t primary_key_count_v = crud_table_traits<std::remove_cvref_t<Table>>::primary_key_count;
+
+// The primary-key column of a table that has exactly one.
+template <typename Entity, typename... Columns>
+[[nodiscard]] constexpr auto primary_key_column(const table_t<Entity, Columns...> &table) noexcept -> const auto & {
+    constexpr std::size_t index = [] {
+        std::size_t columns_before = 0;
+        (void)((Columns::template has_constraint<primary_key_t>() || (++columns_before, false)) || ...);
+        return columns_before;
+    }();
+    return std::get<index>(table.columns);
+}
 
 [[nodiscard]] inline auto next_placeholder(const sql_parameters &parameters) -> std::string {
     return "$" + std::to_string(parameters.size() + 1);
@@ -79,6 +91,21 @@ template<typename Member, typename Key>
         static_assert(requires { Member{key}; }, "primary-key argument would be narrowed to the mapped key type");
     }
     return static_cast<Member>(key);
+}
+
+// Binds a caller's key, and returns the condition that finds its row.
+template <typename Column, typename Key>
+[[nodiscard]] auto bind_primary_key(sql_parameters &parameters, const Column &column, const Key &key)
+    -> std::expected<std::string, pg::error> {
+    const auto normalized_key = normalize_key<typename Column::member_type>(key);
+    if (!normalized_key) {
+        return std::unexpected(normalized_key.error());
+    }
+    const auto placeholder = append_parameter(parameters, *normalized_key);
+    if (!placeholder) {
+        return std::unexpected(placeholder.error());
+    }
+    return quote_identifier(column.name) + " = " + *placeholder;
 }
 
 template<typename Entity>
@@ -131,32 +158,12 @@ template<typename Entity, typename Key>
                   "find requires an entity mapping with exactly one primary key");
 
     sql_command command;
-    std::optional<pg::error> failure;
-    std::string primary_key_name;
-
-    table.for_each_column([&](const auto &column) {
-        using column_type = std::remove_cvref_t<decltype(column)>;
-        if constexpr (column_type::template has_constraint<primary_key_t>()) {
-            using member_type = typename column_type::member_type;
-            const auto normalized_key = normalize_key<member_type>(key);
-            if (!normalized_key) {
-                failure = normalized_key.error();
-                return;
-            }
-            auto placeholder = append_parameter(command.parameters, *normalized_key);
-            if (!placeholder) {
-                failure = placeholder.error();
-                return;
-            }
-            primary_key_name = quote_identifier(column.name);
-        }
-    });
-
-    if (failure) {
-        return std::unexpected(std::move(*failure));
+    const auto condition = bind_primary_key(command.parameters, primary_key_column(table), key);
+    if (!condition) {
+        return std::unexpected(condition.error());
     }
     command.sql = "SELECT " + all_column_names(table) + " FROM " + quote_table_name(table.name) + " WHERE " +
-                  primary_key_name + " = $1 LIMIT 2";
+                  *condition + " LIMIT 2";
     return command;
 }
 
@@ -172,24 +179,22 @@ template<typename Entity>
     sql_command command;
     std::optional<pg::error> failure;
     std::string assignments;
-    std::string primary_key_name;
     sql_parameter primary_key_parameter;
     bool first = true;
 
     table.for_each_column([&](const auto &column) {
         using column_type = std::remove_cvref_t<decltype(column)>;
+        if (failure) {
+            return;
+        }
         if constexpr (column_type::template has_constraint<primary_key_t>()) {
             auto encoded = encode_parameter(column.get(entity));
             if (!encoded) {
                 failure = encoded.error();
                 return;
             }
-            primary_key_name = quote_identifier(column.name);
             primary_key_parameter = std::move(*encoded);
         } else if constexpr (!column_type::template has_constraint<generated_t>()) {
-            if (failure) {
-                return;
-            }
             auto placeholder = append_parameter(command.parameters, column.get(entity));
             if (!placeholder) {
                 failure = placeholder.error();
@@ -208,11 +213,14 @@ template<typename Entity>
     if (failure) {
         return std::unexpected(std::move(*failure));
     }
+    // The key is encoded in its turn, so that the first value that fails is reported,
+    // but the statement uses it last.
     command.parameters.push_back(std::move(primary_key_parameter));
     // Returning the columns makes PostgreSQL reject a prepared statement whose
     // parameters still have the types these columns had before a schema change.
-    command.sql = "UPDATE " + quote_table_name(table.name) + " SET " + assignments + " WHERE " + primary_key_name +
-                  " = $" + std::to_string(command.parameters.size()) + " RETURNING " + all_column_names(table);
+    command.sql = "UPDATE " + quote_table_name(table.name) + " SET " + assignments + " WHERE " +
+                  quote_identifier(primary_key_column(table).name) + " = $" +
+                  std::to_string(command.parameters.size()) + " RETURNING " + all_column_names(table);
     return command;
 }
 
@@ -223,32 +231,12 @@ template<typename Entity, typename Key>
                   "remove requires an entity mapping with exactly one primary key");
 
     sql_command command;
-    std::optional<pg::error> failure;
-    std::string primary_key_name;
-
-    table.for_each_column([&](const auto &column) {
-        using column_type = std::remove_cvref_t<decltype(column)>;
-        if constexpr (column_type::template has_constraint<primary_key_t>()) {
-            using member_type = typename column_type::member_type;
-            const auto normalized_key = normalize_key<member_type>(key);
-            if (!normalized_key) {
-                failure = normalized_key.error();
-                return;
-            }
-            auto placeholder = append_parameter(command.parameters, *normalized_key);
-            if (!placeholder) {
-                failure = placeholder.error();
-                return;
-            }
-            primary_key_name = quote_identifier(column.name);
-        }
-    });
-
-    if (failure) {
-        return std::unexpected(std::move(*failure));
+    const auto condition = bind_primary_key(command.parameters, primary_key_column(table), key);
+    if (!condition) {
+        return std::unexpected(condition.error());
     }
-    command.sql = "DELETE FROM " + quote_table_name(table.name) + " WHERE " + primary_key_name +
-                  " = $1 RETURNING " + primary_key_name;
+    command.sql = "DELETE FROM " + quote_table_name(table.name) + " WHERE " + *condition + " RETURNING " +
+                  quote_identifier(primary_key_column(table).name);
     return command;
 }
 
@@ -258,14 +246,7 @@ template<typename Entity>
     static_assert(primary_key_count_v<decltype(table)> == 1,
                   "remove requires an entity mapping with exactly one primary key");
 
-    std::optional<std::expected<sql_command, pg::error>> command;
-    table.for_each_column([&](const auto &column) {
-        using column_type = std::remove_cvref_t<decltype(column)>;
-        if constexpr (column_type::template has_constraint<primary_key_t>()) {
-            command.emplace(make_remove_command<Entity>(column.get(entity)));
-        }
-    });
-    return std::move(*command);
+    return make_remove_command<Entity>(primary_key_column(table).get(entity));
 }
 
 } // namespace atlas::detail

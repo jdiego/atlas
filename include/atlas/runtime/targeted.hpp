@@ -21,6 +21,9 @@ enum class statement_scope : std::uint8_t { unset, filtered, all_rows };
 
 namespace detail {
 
+template <typename Executor>
+class session_operations;
+
 // Takes the pending result by value, so the awaitable owns its SQL and
 // parameters and does not refer to the statement that produced them.
 [[nodiscard]] inline auto read_affected_rows(pg_awaitable<pg::result> pending) -> pg_awaitable<std::uint64_t> {
@@ -69,7 +72,7 @@ public:
     }
 
 private:
-    friend Owner;
+    friend class detail::session_operations<Owner>;
     template <mapped_entity, typename, typename, statement_scope>
     friend class entity_update;
 
@@ -110,7 +113,7 @@ public:
     }
 
 private:
-    friend Owner;
+    friend class detail::session_operations<Owner>;
     template <mapped_entity, typename, typename, statement_scope>
     friend class entity_remove;
 
