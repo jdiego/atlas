@@ -38,19 +38,18 @@ ut::suite<"query/predicate"> predicate_suite = [] {
     // eq factory
     // -----------------------------------------------------------------------
 
-    "eq() produces eq_expr with int column and int value"_test = [] {
+    "eq() produces a comparison_expr with int column and int value"_test = [] {
         auto pred = atlas::eq(&User::id, 42);
 
-        using expected_t = atlas::eq_expr<
-            atlas::column_ref<User, int32_t>,
-            atlas::literal<int>>;
+        using expected_t =
+            atlas::comparison_expr<atlas::comparison_op::eq, atlas::column_ref<User, int32_t>, atlas::literal<int>>;
         static_assert(std::is_same_v<decltype(pred), expected_t>);
 
         expect(pred.lhs.ptr == &User::id);
         expect(pred.rhs.value == 42);
     };
 
-    "eq() produces eq_expr with string column and string value"_test = [] {
+    "eq() produces a comparison_expr with string column and string value"_test = [] {
         auto pred = atlas::eq(&User::email, std::string{"a@b.com"});
 
         expect(pred.lhs.ptr == &User::email);
@@ -66,47 +65,52 @@ ut::suite<"query/predicate"> predicate_suite = [] {
     // Comparison factories
     // -----------------------------------------------------------------------
 
-    "ne() produces ne_expr"_test = [] {
+    "ne() produces a comparison_expr"_test = [] {
         auto p = atlas::ne(&User::age, 18);
-        static_assert(std::is_same_v<decltype(p),
-            atlas::ne_expr<atlas::column_ref<User, int32_t>, atlas::literal<int>>>);
+        static_assert(
+            std::is_same_v<decltype(p), atlas::comparison_expr<atlas::comparison_op::ne,
+                                                               atlas::column_ref<User, int32_t>, atlas::literal<int>>>);
         expect(p.lhs.ptr == &User::age);
     };
 
-    "lt() produces lt_expr"_test = [] {
+    "lt() produces a comparison_expr"_test = [] {
         auto p = atlas::lt(&User::age, 30);
-        static_assert(std::is_same_v<decltype(p),
-            atlas::lt_expr<atlas::column_ref<User, int32_t>, atlas::literal<int>>>);
+        static_assert(
+            std::is_same_v<decltype(p), atlas::comparison_expr<atlas::comparison_op::lt,
+                                                               atlas::column_ref<User, int32_t>, atlas::literal<int>>>);
         expect(true);
     };
 
-    "gt() produces gt_expr with double column"_test = [] {
+    "gt() produces a comparison_expr with double column"_test = [] {
         auto p = atlas::gt(&User::score, 0.5);
         static_assert(std::is_same_v<decltype(p),
-            atlas::gt_expr<atlas::column_ref<User, double>, atlas::literal<double>>>);
+                                     atlas::comparison_expr<atlas::comparison_op::gt, atlas::column_ref<User, double>,
+                                                            atlas::literal<double>>>);
         expect(p.rhs.value == 0.5);
     };
 
-    "lte() produces lte_expr"_test = [] {
+    "lte() produces a comparison_expr"_test = [] {
         auto p = atlas::lte(&User::age, 65);
-        static_assert(std::is_same_v<decltype(p),
-            atlas::lte_expr<atlas::column_ref<User, int32_t>, atlas::literal<int>>>);
+        static_assert(
+            std::is_same_v<decltype(p), atlas::comparison_expr<atlas::comparison_op::lte,
+                                                               atlas::column_ref<User, int32_t>, atlas::literal<int>>>);
         expect(true);
     };
 
-    "gte() produces gte_expr"_test = [] {
+    "gte() produces a comparison_expr"_test = [] {
         auto p = atlas::gte(&User::id, 1);
-        static_assert(std::is_same_v<decltype(p),
-            atlas::gte_expr<atlas::column_ref<User, int32_t>, atlas::literal<int>>>);
+        static_assert(
+            std::is_same_v<decltype(p), atlas::comparison_expr<atlas::comparison_op::gte,
+                                                               atlas::column_ref<User, int32_t>, atlas::literal<int>>>);
         expect(true);
     };
 
-    "like() produces like_expr with pattern string"_test = [] {
+    "like() produces a comparison_expr with pattern string"_test = [] {
         auto p = atlas::like(&User::email, std::string{"%@corp.com"});
-        static_assert(std::is_same_v<decltype(p),
-            atlas::like_expr<
-                atlas::column_ref<User, std::string>,
-                atlas::literal<std::string>>>);
+        static_assert(
+            std::is_same_v<decltype(p),
+                           atlas::comparison_expr<atlas::comparison_op::like, atlas::column_ref<User, std::string>,
+                                                  atlas::literal<std::string>>>);
         expect(p.rhs.value == "%@corp.com");
     };
 
@@ -180,9 +184,9 @@ ut::suite<"query/predicate"> predicate_suite = [] {
         );
 
         static_assert(atlas::is_predicate<decltype(p)>);
-        static_assert(std::is_same_v<
-            decltype(p.lhs),
-            atlas::gt_expr<atlas::column_ref<User, int32_t>, atlas::literal<int>>>);
+        static_assert(std::is_same_v<decltype(p.lhs),
+                                     atlas::comparison_expr<atlas::comparison_op::gt, atlas::column_ref<User, int32_t>,
+                                                            atlas::literal<int>>>);
         expect(true);
     };
 
@@ -230,13 +234,16 @@ ut::suite<"query/predicate"> predicate_suite = [] {
     // -----------------------------------------------------------------------
 
     "is_predicate accepts node types and rejects non-nodes"_test = [] {
-        static_assert(atlas::is_predicate<
-            atlas::eq_expr<atlas::column_ref<User, int32_t>, atlas::literal<int>>>);
-        static_assert(atlas::is_predicate<atlas::and_expr<
-            atlas::eq_expr<atlas::column_ref<User, int32_t>, atlas::literal<int>>,
-            atlas::eq_expr<atlas::column_ref<User, int32_t>, atlas::literal<int>>>>);
-        static_assert(atlas::is_predicate<atlas::not_expr<
-            atlas::eq_expr<atlas::column_ref<User, int32_t>, atlas::literal<int>>>>);
+        static_assert(
+            atlas::is_predicate<atlas::comparison_expr<atlas::comparison_op::eq, atlas::column_ref<User, int32_t>,
+                                                       atlas::literal<int>>>);
+        static_assert(
+            atlas::is_predicate<atlas::and_expr<
+                atlas::comparison_expr<atlas::comparison_op::eq, atlas::column_ref<User, int32_t>, atlas::literal<int>>,
+                atlas::comparison_expr<atlas::comparison_op::eq, atlas::column_ref<User, int32_t>,
+                                       atlas::literal<int>>>>);
+        static_assert(atlas::is_predicate<atlas::not_expr<atlas::comparison_expr<
+                          atlas::comparison_op::eq, atlas::column_ref<User, int32_t>, atlas::literal<int>>>>);
 
         static_assert(!atlas::is_predicate<int>);
         static_assert(!atlas::is_predicate<atlas::column_ref<User, int32_t>>);

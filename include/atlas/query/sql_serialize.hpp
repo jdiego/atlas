@@ -265,6 +265,26 @@ template <typename Entity, typename T, typename Tag, typename... Tables>
     return detail::alias_in<detail::source_from_parts_t<Entity, Tag>>(ctx, table.name) + "." + name;
 }
 
+namespace detail {
+
+[[nodiscard]] consteval auto function_name(aggregate_function function) -> std::string_view {
+    switch (function) {
+    case aggregate_function::count:
+        return "COUNT";
+    case aggregate_function::sum:
+        return "SUM";
+    case aggregate_function::avg:
+        return "AVG";
+    case aggregate_function::min:
+        return "MIN";
+    case aggregate_function::max:
+        return "MAX";
+    }
+    std::unreachable();
+}
+
+} // namespace detail
+
 // ---------------------------------------------------------------------------
 // serialize_aggregate<AggExpr, Tables...>
 // ---------------------------------------------------------------------------
@@ -277,22 +297,8 @@ template <typename AggExpr, typename... Tables>
     if constexpr (std::is_same_v<AggExpr, count_star_expr>) {
         return "COUNT(*)";
     } else {
-        constexpr auto fn_name = []() -> std::string_view {
-            if constexpr (is_specialization_of<count_expr, AggExpr>) {
-                return "COUNT";
-            } else if constexpr (is_specialization_of<sum_expr, AggExpr>) {
-                return "SUM";
-            } else if constexpr (is_specialization_of<avg_expr, AggExpr>) {
-                return "AVG";
-            } else if constexpr (is_specialization_of<min_expr, AggExpr>) {
-                return "MIN";
-            } else if constexpr (is_specialization_of<max_expr, AggExpr>) {
-                return "MAX";
-            } else {
-                static_assert(detail::always_false<AggExpr>, "serialize_aggregate: unmapped aggregate type");
-            }
-        }();
-        return std::string(fn_name) + "(" + serialize_column_ref(agg.col, db, ctx) + ")";
+        return std::string(detail::function_name(AggExpr::function)) + "(" + serialize_column_ref(agg.col, db, ctx) +
+               ")";
     }
 }
 
@@ -335,25 +341,24 @@ template <typename Lhs, typename Db>
     }
 }
 
-template <typename Predicate>
-[[nodiscard]] consteval auto comparison_operator() -> std::string_view {
-    if constexpr (is_specialization_of<eq_expr, Predicate>) {
+[[nodiscard]] consteval auto operator_text(comparison_op op) -> std::string_view {
+    switch (op) {
+    case comparison_op::eq:
         return " = ";
-    } else if constexpr (is_specialization_of<ne_expr, Predicate>) {
+    case comparison_op::ne:
         return " != ";
-    } else if constexpr (is_specialization_of<lt_expr, Predicate>) {
+    case comparison_op::lt:
         return " < ";
-    } else if constexpr (is_specialization_of<gt_expr, Predicate>) {
+    case comparison_op::gt:
         return " > ";
-    } else if constexpr (is_specialization_of<lte_expr, Predicate>) {
+    case comparison_op::lte:
         return " <= ";
-    } else if constexpr (is_specialization_of<gte_expr, Predicate>) {
+    case comparison_op::gte:
         return " >= ";
-    } else if constexpr (is_specialization_of<like_expr, Predicate>) {
+    case comparison_op::like:
         return " LIKE ";
-    } else {
-        static_assert(always_false<Predicate>, "comparison_operator: unmapped comparison type");
     }
+    std::unreachable();
 }
 
 template <typename Predicate, typename Db>
@@ -363,7 +368,7 @@ inline void walk_predicate(const Predicate &pred, const Db &db, serialize_contex
 
     if constexpr (is_comparison_predicate<Pred>) {
         sql += serialize_lhs(pred.lhs, db, ctx);
-        sql += comparison_operator<Pred>();
+        sql += operator_text(Pred::op);
         walk_predicate_rhs<typename compared_type<decltype(pred.lhs)>::type>(pred.rhs, db, ctx, sql);
     } else if constexpr (is_null_check<Pred>) {
         sql += serialize_column_ref(pred.col, db, ctx);

@@ -43,16 +43,17 @@ ut::suite<"query/aggregate"> aggregate_suite = [] {
     // count(member_ptr)
     // -----------------------------------------------------------------------
 
-    "count(col) wraps column_ref in count_expr"_test = [] {
+    "count(col) wraps column_ref in an aggregate_expr"_test = [] {
         auto agg = atlas::count(&User::id);
-        using expected_t = atlas::count_expr<atlas::column_ref<User, int32_t>>;
+        using expected_t = atlas::aggregate_expr<atlas::aggregate_function::count, atlas::column_ref<User, int32_t>>;
         static_assert(std::is_same_v<decltype(agg), expected_t>);
         expect(agg.col.ptr == &User::id);
     };
 
     "count() works on string column"_test = [] {
         auto agg = atlas::count(&User::name);
-        static_assert(std::is_same_v<decltype(agg), atlas::count_expr<atlas::column_ref<User, std::string>>>);
+        static_assert(std::is_same_v<decltype(agg), atlas::aggregate_expr<atlas::aggregate_function::count,
+                                                                          atlas::column_ref<User, std::string>>>);
         expect(true);
     };
 
@@ -75,27 +76,35 @@ ut::suite<"query/aggregate"> aggregate_suite = [] {
     // sum, avg, min, max
     // -----------------------------------------------------------------------
 
-    "sum() produces sum_expr"_test = [] {
+    "sum() produces an aggregate_expr"_test = [] {
         auto agg = atlas::sum(&User::score);
-        static_assert(std::is_same_v<decltype(agg), atlas::sum_expr<atlas::column_ref<User, double>>>);
+        static_assert(
+            std::is_same_v<decltype(agg),
+                           atlas::aggregate_expr<atlas::aggregate_function::sum, atlas::column_ref<User, double>>>);
         expect(agg.col.ptr == &User::score);
     };
 
-    "avg() produces avg_expr"_test = [] {
+    "avg() produces an aggregate_expr"_test = [] {
         auto agg = atlas::avg(&User::score);
-        static_assert(std::is_same_v<decltype(agg), atlas::avg_expr<atlas::column_ref<User, double>>>);
+        static_assert(
+            std::is_same_v<decltype(agg),
+                           atlas::aggregate_expr<atlas::aggregate_function::avg, atlas::column_ref<User, double>>>);
         expect(true);
     };
 
-    "min() produces min_expr"_test = [] {
+    "min() produces an aggregate_expr"_test = [] {
         auto agg = atlas::min(&User::age);
-        static_assert(std::is_same_v<decltype(agg), atlas::min_expr<atlas::column_ref<User, int32_t>>>);
+        static_assert(
+            std::is_same_v<decltype(agg),
+                           atlas::aggregate_expr<atlas::aggregate_function::min, atlas::column_ref<User, int32_t>>>);
         expect(true);
     };
 
-    "max() produces max_expr"_test = [] {
+    "max() produces an aggregate_expr"_test = [] {
         auto agg = atlas::max(&User::age);
-        static_assert(std::is_same_v<decltype(agg), atlas::max_expr<atlas::column_ref<User, int32_t>>>);
+        static_assert(
+            std::is_same_v<decltype(agg),
+                           atlas::aggregate_expr<atlas::aggregate_function::max, atlas::column_ref<User, int32_t>>>);
         expect(true);
     };
 
@@ -104,11 +113,16 @@ ut::suite<"query/aggregate"> aggregate_suite = [] {
     // -----------------------------------------------------------------------
 
     "is_aggregate accepts node types and rejects others"_test = [] {
-        static_assert(atlas::is_aggregate<atlas::count_expr<atlas::column_ref<User, int32_t>>>);
-        static_assert(atlas::is_aggregate<atlas::sum_expr<atlas::column_ref<User, double>>>);
-        static_assert(atlas::is_aggregate<atlas::avg_expr<atlas::column_ref<User, double>>>);
-        static_assert(atlas::is_aggregate<atlas::min_expr<atlas::column_ref<User, int32_t>>>);
-        static_assert(atlas::is_aggregate<atlas::max_expr<atlas::column_ref<User, int32_t>>>);
+        static_assert(atlas::is_aggregate<
+                      atlas::aggregate_expr<atlas::aggregate_function::count, atlas::column_ref<User, int32_t>>>);
+        static_assert(atlas::is_aggregate<
+                      atlas::aggregate_expr<atlas::aggregate_function::sum, atlas::column_ref<User, double>>>);
+        static_assert(atlas::is_aggregate<
+                      atlas::aggregate_expr<atlas::aggregate_function::avg, atlas::column_ref<User, double>>>);
+        static_assert(atlas::is_aggregate<
+                      atlas::aggregate_expr<atlas::aggregate_function::min, atlas::column_ref<User, int32_t>>>);
+        static_assert(atlas::is_aggregate<
+                      atlas::aggregate_expr<atlas::aggregate_function::max, atlas::column_ref<User, int32_t>>>);
         static_assert(atlas::is_aggregate<atlas::count_star_expr>);
 
         static_assert(!atlas::is_aggregate<int>);

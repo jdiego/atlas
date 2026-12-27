@@ -771,7 +771,7 @@ The test user needs permission to create and drop temporary databases because re
 
 ## What stays the same between releases
 
-In `include/atlas/query` and `include/atlas/schema`, you can rely on the functions, the operators and everything that this README shows. Any other name in those headers can change or disappear in any release. That includes the types that the functions and operators return, such as `eq_expr`, their traits, and everything in a `detail` namespace. To keep such a value, use `auto` or `decltype` instead of the name of its type.
+In `include/atlas/query` and `include/atlas/schema`, you can rely on the functions, the operators and everything that this README shows. Any other name in those headers can change or disappear in any release. That includes the types that the functions and operators return, such as `comparison_expr`, their traits, and everything in a `detail` namespace. To keep such a value, use `auto` or `decltype` instead of the name of its type.
 
 ## Current boundaries
 

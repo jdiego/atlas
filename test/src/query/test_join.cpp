@@ -56,9 +56,8 @@ ut::suite<"query/join"> join_suite = [] {
     // -----------------------------------------------------------------------
 
     "join_clause stores inner join kind with eq ON predicate"_test = [] {
-        using on_pred_t = atlas::eq_expr<
-            atlas::column_ref<Post, int32_t>,
-            atlas::column_ref<User, int32_t>>;
+        using on_pred_t = atlas::comparison_expr<atlas::comparison_op::eq, atlas::column_ref<Post, int32_t>,
+                                                 atlas::column_ref<User, int32_t>>;
 
         on_pred_t on_pred{
             atlas::column_ref<Post, int32_t>{&Post::user_id},
@@ -73,9 +72,8 @@ ut::suite<"query/join"> join_suite = [] {
     };
 
     "join_clause stores left join kind"_test = [] {
-        using on_pred_t = atlas::eq_expr<
-            atlas::column_ref<Post, int32_t>,
-            atlas::column_ref<User, int32_t>>;
+        using on_pred_t = atlas::comparison_expr<atlas::comparison_op::eq, atlas::column_ref<Post, int32_t>,
+                                                 atlas::column_ref<User, int32_t>>;
 
         atlas::join_clause<Post, on_pred_t, atlas::join_kind::left> jc{
             on_pred_t{

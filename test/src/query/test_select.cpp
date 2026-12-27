@@ -132,9 +132,8 @@ ut::suite<"query/select"> select_suite = [] {
         auto pred = atlas::eq(&User::id, 1);
         auto q    = atlas::select(&User::id).from<User>().where(pred);
 
-        using expected_pred = atlas::eq_expr<
-            atlas::column_ref<User, int32_t>,
-            atlas::literal<int>>;
+        using expected_pred =
+            atlas::comparison_expr<atlas::comparison_op::eq, atlas::column_ref<User, int32_t>, atlas::literal<int>>;
         static_assert(std::is_same_v<
             std::remove_cvref_t<decltype(q.where_pred)>, expected_pred>);
         expect(true);

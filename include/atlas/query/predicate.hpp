@@ -12,6 +12,7 @@
 
 #include "atlas/query/comparison.hpp"
 #include "atlas/query/expr.hpp"
+#include <cstdint>
 #include <initializer_list>
 #include <ranges>
 #include <string>
@@ -24,42 +25,16 @@ namespace atlas {
 
 // ---------------------------------------------------------------------------
 // Leaf comparison nodes
-// ColRef is a column_ref<Entity, T> or, in the six comparisons, an aggregate;
-// Rhs is literal<V> or column_ref.
+// ColRef is a column_ref<Entity, T> or, for every operator but like, an
+// aggregate; Rhs is literal<V> or column_ref.
 // ---------------------------------------------------------------------------
 
-template <typename ColRef, typename Rhs>
-struct eq_expr {
-    ColRef lhs;
-    Rhs rhs;
-};
-template <typename ColRef, typename Rhs>
-struct ne_expr {
-    ColRef lhs;
-    Rhs rhs;
-};
-template <typename ColRef, typename Rhs>
-struct lt_expr {
-    ColRef lhs;
-    Rhs rhs;
-};
-template <typename ColRef, typename Rhs>
-struct gt_expr {
-    ColRef lhs;
-    Rhs rhs;
-};
-template <typename ColRef, typename Rhs>
-struct lte_expr {
-    ColRef lhs;
-    Rhs rhs;
-};
-template <typename ColRef, typename Rhs>
-struct gte_expr {
-    ColRef lhs;
-    Rhs rhs;
-};
-template <typename ColRef, typename Rhs>
-struct like_expr {
+enum class comparison_op : std::uint8_t { eq, ne, lt, gt, lte, gte, like };
+
+template <comparison_op Op, typename ColRef, typename Rhs>
+struct comparison_expr {
+    static constexpr comparison_op op = Op;
+
     ColRef lhs;
     Rhs rhs;
 };
@@ -109,20 +84,8 @@ namespace detail {
 template <typename T>
 struct is_predicate_impl : std::false_type {};
 
-template <typename C, typename R>
-struct is_predicate_impl<eq_expr<C, R>> : std::true_type {};
-template <typename C, typename R>
-struct is_predicate_impl<ne_expr<C, R>> : std::true_type {};
-template <typename C, typename R>
-struct is_predicate_impl<lt_expr<C, R>> : std::true_type {};
-template <typename C, typename R>
-struct is_predicate_impl<gt_expr<C, R>> : std::true_type {};
-template <typename C, typename R>
-struct is_predicate_impl<lte_expr<C, R>> : std::true_type {};
-template <typename C, typename R>
-struct is_predicate_impl<gte_expr<C, R>> : std::true_type {};
-template <typename C, typename R>
-struct is_predicate_impl<like_expr<C, R>> : std::true_type {};
+template <comparison_op Op, typename C, typename R>
+struct is_predicate_impl<comparison_expr<Op, C, R>> : std::true_type {};
 template <typename C>
 struct is_predicate_impl<is_null_expr<C>> : std::true_type {};
 template <typename C>
@@ -139,20 +102,8 @@ struct is_predicate_impl<not_expr<P>> : std::true_type {};
 template <typename T>
 struct is_comparison_predicate_impl : std::false_type {};
 
-template <typename C, typename R>
-struct is_comparison_predicate_impl<eq_expr<C, R>> : std::true_type {};
-template <typename C, typename R>
-struct is_comparison_predicate_impl<ne_expr<C, R>> : std::true_type {};
-template <typename C, typename R>
-struct is_comparison_predicate_impl<lt_expr<C, R>> : std::true_type {};
-template <typename C, typename R>
-struct is_comparison_predicate_impl<gt_expr<C, R>> : std::true_type {};
-template <typename C, typename R>
-struct is_comparison_predicate_impl<lte_expr<C, R>> : std::true_type {};
-template <typename C, typename R>
-struct is_comparison_predicate_impl<gte_expr<C, R>> : std::true_type {};
-template <typename C, typename R>
-struct is_comparison_predicate_impl<like_expr<C, R>> : std::true_type {};
+template <comparison_op Op, typename C, typename R>
+struct is_comparison_predicate_impl<comparison_expr<Op, C, R>> : std::true_type {};
 
 template <typename V>
 struct is_in_predicate_impl : std::false_type {};
@@ -242,15 +193,15 @@ namespace detail {
 
 // The node for "lhs <op> value", where the value follows the rules of a column
 // whose C++ type is Compared.
-template <template <typename, typename> typename Expr, typename Compared, typename Lhs, typename V>
+template <comparison_op Op, typename Compared, typename Lhs, typename V>
 [[nodiscard]] constexpr auto compare_as(Lhs lhs, V &&val) {
     using Rhs = decltype(make_operand<Compared>(std::forward<V>(val)));
-    return Expr<Lhs, Rhs>{lhs, make_operand<Compared>(std::forward<V>(val))};
+    return comparison_expr<Op, Lhs, Rhs>{lhs, make_operand<Compared>(std::forward<V>(val))};
 }
 
-template <template <typename, typename> typename Expr, typename E, typename T, typename Tag, typename V>
+template <comparison_op Op, typename E, typename T, typename Tag, typename V>
 [[nodiscard]] constexpr auto compare(atlas::column_ref<E, T, Tag> col, V &&val) {
-    return compare_as<Expr, T>(col, std::forward<V>(val));
+    return compare_as<Op, T>(col, std::forward<V>(val));
 }
 
 } // namespace detail
@@ -258,67 +209,67 @@ template <template <typename, typename> typename Expr, typename E, typename T, t
 // col = val
 template <typename Entity, typename T, typename V>
 [[nodiscard]] constexpr auto eq(T Entity::*col, V &&val) {
-    return detail::compare<eq_expr>(atlas::col(col), std::forward<V>(val));
+    return detail::compare<comparison_op::eq>(atlas::col(col), std::forward<V>(val));
 }
 
 template <typename E, typename T, typename Tag, typename V>
 [[nodiscard]] constexpr auto eq(column_ref<E, T, Tag> col, V &&val) {
-    return detail::compare<eq_expr>(col, std::forward<V>(val));
+    return detail::compare<comparison_op::eq>(col, std::forward<V>(val));
 }
 
 // col != val
 template <typename Entity, typename T, typename V>
 [[nodiscard]] constexpr auto ne(T Entity::*col, V &&val) {
-    return detail::compare<ne_expr>(atlas::col(col), std::forward<V>(val));
+    return detail::compare<comparison_op::ne>(atlas::col(col), std::forward<V>(val));
 }
 
 template <typename E, typename T, typename Tag, typename V>
 [[nodiscard]] constexpr auto ne(column_ref<E, T, Tag> col, V &&val) {
-    return detail::compare<ne_expr>(col, std::forward<V>(val));
+    return detail::compare<comparison_op::ne>(col, std::forward<V>(val));
 }
 
 // col < val
 template <typename Entity, typename T, typename V>
 [[nodiscard]] constexpr auto lt(T Entity::*col, V &&val) {
-    return detail::compare<lt_expr>(atlas::col(col), std::forward<V>(val));
+    return detail::compare<comparison_op::lt>(atlas::col(col), std::forward<V>(val));
 }
 
 template <typename E, typename T, typename Tag, typename V>
 [[nodiscard]] constexpr auto lt(column_ref<E, T, Tag> col, V &&val) {
-    return detail::compare<lt_expr>(col, std::forward<V>(val));
+    return detail::compare<comparison_op::lt>(col, std::forward<V>(val));
 }
 
 // col > val
 template <typename Entity, typename T, typename V>
 [[nodiscard]] constexpr auto gt(T Entity::*col, V &&val) {
-    return detail::compare<gt_expr>(atlas::col(col), std::forward<V>(val));
+    return detail::compare<comparison_op::gt>(atlas::col(col), std::forward<V>(val));
 }
 
 template <typename E, typename T, typename Tag, typename V>
 [[nodiscard]] constexpr auto gt(column_ref<E, T, Tag> col, V &&val) {
-    return detail::compare<gt_expr>(col, std::forward<V>(val));
+    return detail::compare<comparison_op::gt>(col, std::forward<V>(val));
 }
 
 // col <= val
 template <typename Entity, typename T, typename V>
 [[nodiscard]] constexpr auto lte(T Entity::*col, V &&val) {
-    return detail::compare<lte_expr>(atlas::col(col), std::forward<V>(val));
+    return detail::compare<comparison_op::lte>(atlas::col(col), std::forward<V>(val));
 }
 
 template <typename E, typename T, typename Tag, typename V>
 [[nodiscard]] constexpr auto lte(column_ref<E, T, Tag> col, V &&val) {
-    return detail::compare<lte_expr>(col, std::forward<V>(val));
+    return detail::compare<comparison_op::lte>(col, std::forward<V>(val));
 }
 
 // col >= val
 template <typename Entity, typename T, typename V>
 [[nodiscard]] constexpr auto gte(T Entity::*col, V &&val) {
-    return detail::compare<gte_expr>(atlas::col(col), std::forward<V>(val));
+    return detail::compare<comparison_op::gte>(atlas::col(col), std::forward<V>(val));
 }
 
 template <typename E, typename T, typename Tag, typename V>
 [[nodiscard]] constexpr auto gte(column_ref<E, T, Tag> col, V &&val) {
-    return detail::compare<gte_expr>(col, std::forward<V>(val));
+    return detail::compare<comparison_op::gte>(col, std::forward<V>(val));
 }
 
 // col LIKE val. The pattern is text, whatever type the column maps to, and is
@@ -331,7 +282,8 @@ template <typename E, typename T, typename Tag, typename V>
         // Another column keeps the same-type rule; a pattern is always text.
         using Compared = std::conditional_t<std::is_member_object_pointer_v<Operand> || is_column_ref<Operand>, T, std::string>;
         using Rhs = decltype(detail::make_operand<Compared>(std::forward<V>(val)));
-        return like_expr<column_ref<E, T, Tag>, Rhs>{col, detail::make_operand<Compared>(std::forward<V>(val))};
+        return comparison_expr<comparison_op::like, column_ref<E, T, Tag>, Rhs>{
+            col, detail::make_operand<Compared>(std::forward<V>(val))};
     }
 }
 
