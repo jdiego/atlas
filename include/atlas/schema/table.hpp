@@ -6,9 +6,10 @@
 // entity_type is exposed as a public alias so that storage_t can map an
 // Entity type to the right table at compile time using if constexpr.
 //
-// for_each_column drives both DDL generation (ddl.hpp) and row decoding
-// (postgres/codec.hpp): it visits every column_t in declaration order, which
-// guarantees that SQL column order and parameter array order are identical.
+// for_each_column drives DDL generation (ddl.hpp), and detail::try_for_each_column
+// (postgres/codec.hpp) drives row decoding and the CRUD commands. Both visit the
+// columns in declaration order, which guarantees that SQL column order and
+// parameter array order are identical.
 
 #include <cstddef>
 #include <optional>

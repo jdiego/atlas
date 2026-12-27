@@ -50,6 +50,47 @@ namespace {
     return static_cast<int>(index);
 }
 
+// The position of a cell that the result has.
+struct cell_position {
+    int row{};
+    int column{};
+};
+
+[[nodiscard]] auto check_column(const PGresult *handle, std::size_t col) -> std::expected<int, error> {
+    if (handle == nullptr) {
+        return std::unexpected(make_empty_result_error());
+    }
+    const auto column = to_libpq_index(col, "column");
+    if (!column) {
+        return std::unexpected(column.error());
+    }
+    if (const int bound = PQnfields(handle); *column >= bound) {
+        return std::unexpected(make_out_of_range_error("column", col, static_cast<std::size_t>(bound)));
+    }
+    return *column;
+}
+
+// When both indices are out of range, the error is about the column. A row index
+// that does not fit in an int is reported first.
+[[nodiscard]] auto check_cell(const PGresult *handle, std::size_t row, std::size_t col)
+    -> std::expected<cell_position, error> {
+    if (handle == nullptr) {
+        return std::unexpected(make_empty_result_error());
+    }
+    const auto checked_row = to_libpq_index(row, "row");
+    if (!checked_row) {
+        return std::unexpected(checked_row.error());
+    }
+    const auto checked_column = check_column(handle, col);
+    if (!checked_column) {
+        return std::unexpected(checked_column.error());
+    }
+    if (const int bound = PQntuples(handle); *checked_row >= bound) {
+        return std::unexpected(make_out_of_range_error("row", row, static_cast<std::size_t>(bound)));
+    }
+    return cell_position{*checked_row, *checked_column};
+}
+
 [[nodiscard]] auto map_result_status(ExecStatusType status) noexcept -> result_status {
     switch (status) {
     case PGRES_EMPTY_QUERY:
@@ -113,88 +154,25 @@ auto result::columns() const noexcept -> std::size_t {
     return static_cast<std::size_t>(PQnfields(impl_->handle.get()));
 }
 
-auto result::validate_column(std::size_t col) const -> std::expected<void, error> {
-    if (impl_ == nullptr || impl_->handle == nullptr) {
-        return std::unexpected(make_empty_result_error());
-    }
-
-    const auto checked_col = to_libpq_index(col, "column");
-    if (!checked_col) {
-        return std::unexpected(std::move(checked_col.error()));
-    }
-
-    const auto column_count = columns();
-    if (col >= column_count) {
-        return std::unexpected(make_out_of_range_error("column", col, column_count));
-    }
-
-    return {};
-}
-
-auto result::validate_cell(std::size_t row, std::size_t col) const -> std::expected<void, error> {
-    if (impl_ == nullptr || impl_->handle == nullptr) {
-        return std::unexpected(make_empty_result_error());
-    }
-
-    const auto checked_row = to_libpq_index(row, "row");
-    if (!checked_row) {
-        return std::unexpected(std::move(checked_row.error()));
-    }
-
-    const auto checked_column = validate_column(col);
-    if (!checked_column) {
-        return std::unexpected(std::move(checked_column.error()));
-    }
-
-    const auto row_count = rows();
-    if (row >= row_count) {
-        return std::unexpected(make_out_of_range_error("row", row, row_count));
-    }
-
-    return {};
-}
-
 auto result::is_null(std::size_t row, std::size_t col) const -> std::expected<bool, error> {
-    const auto checked_cell = validate_cell(row, col);
-    if (!checked_cell) {
-        return std::unexpected(std::move(checked_cell.error()));
+    const auto cell = check_cell(impl_ ? impl_->handle.get() : nullptr, row, col);
+    if (!cell) {
+        return std::unexpected(cell.error());
     }
-
-    const auto row_index = to_libpq_index(row, "row");
-    if (!row_index) {
-        return std::unexpected(std::move(row_index.error()));
-    }
-
-    const auto column_index = to_libpq_index(col, "column");
-    if (!column_index) {
-        return std::unexpected(std::move(column_index.error()));
-    }
-
-    return PQgetisnull(impl_->handle.get(), *row_index, *column_index) != 0;
+    return PQgetisnull(impl_->handle.get(), cell->row, cell->column) != 0;
 }
 
 auto result::field(std::size_t row, std::size_t col) const -> std::expected<std::optional<std::string_view>, error> {
-    const auto checked_cell = validate_cell(row, col);
-    if (!checked_cell) {
-        return std::unexpected(std::move(checked_cell.error()));
+    const auto cell = check_cell(impl_ ? impl_->handle.get() : nullptr, row, col);
+    if (!cell) {
+        return std::unexpected(cell.error());
     }
-
-    const auto row_index = to_libpq_index(row, "row");
-    if (!row_index) {
-        return std::unexpected(std::move(row_index.error()));
-    }
-
-    const auto column_index = to_libpq_index(col, "column");
-    if (!column_index) {
-        return std::unexpected(std::move(column_index.error()));
-    }
-
-    if (PQgetisnull(impl_->handle.get(), *row_index, *column_index) != 0) {
+    if (PQgetisnull(impl_->handle.get(), cell->row, cell->column) != 0) {
         return std::optional<std::string_view>{};
     }
 
-    const auto *value = PQgetvalue(impl_->handle.get(), *row_index, *column_index);
-    const auto length = static_cast<std::size_t>(PQgetlength(impl_->handle.get(), *row_index, *column_index));
+    const auto *value = PQgetvalue(impl_->handle.get(), cell->row, cell->column);
+    const auto length = static_cast<std::size_t>(PQgetlength(impl_->handle.get(), cell->row, cell->column));
     return std::optional<std::string_view>{std::string_view{value, length}};
 }
 
@@ -242,17 +220,11 @@ auto result::affected_rows() const noexcept -> std::uint64_t {
 }
 
 auto result::column_type(std::size_t col) const -> std::expected<oid, error> {
-    const auto checked_column = validate_column(col);
-    if (!checked_column) {
-        return std::unexpected(std::move(checked_column.error()));
+    const auto column = check_column(impl_ ? impl_->handle.get() : nullptr, col);
+    if (!column) {
+        return std::unexpected(column.error());
     }
-
-    const auto column_index = to_libpq_index(col, "column");
-    if (!column_index) {
-        return std::unexpected(std::move(column_index.error()));
-    }
-
-    return PQftype(impl_->handle.get(), *column_index);
+    return PQftype(impl_->handle.get(), *column);
 }
 
 auto result::date_style() const noexcept -> std::string_view {

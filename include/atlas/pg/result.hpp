@@ -53,9 +53,6 @@ private:
 
     explicit result(std::unique_ptr<impl> state) noexcept;
 
-    [[nodiscard]] auto validate_column(std::size_t col) const -> std::expected<void, error>;
-    [[nodiscard]] auto validate_cell(std::size_t row, std::size_t col) const -> std::expected<void, error>;
-
     std::unique_ptr<impl> impl_ {};
 
     friend class connection;
