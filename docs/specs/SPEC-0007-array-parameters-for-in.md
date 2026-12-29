@@ -4,7 +4,7 @@
 **Date:** 2026-12-20
 **Areas:** queries
 **Components:** include/atlas/query, include/atlas/postgres
-**Related:** SPEC-0005, SPEC-0006
+**Related:** SPEC-0005, SPEC-0006, SPEC-0016
 **Supersedes:** None
 **Tracking:** jdiego/atlas#62
 
