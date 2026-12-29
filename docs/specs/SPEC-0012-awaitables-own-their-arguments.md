@@ -4,7 +4,7 @@
 **Date:** 2026-12-25
 **Areas:** async-runtime, data-mapper, ci
 **Components:** include/atlas/runtime, include/atlas/async, src/async, .github/workflows
-**Related:** SPEC-0001, SPEC-0003, SPEC-0004, SPEC-0005, SPEC-0014
+**Related:** SPEC-0001, SPEC-0003, SPEC-0004, SPEC-0005, SPEC-0014, SPEC-0016
 **Supersedes:** None
 **Tracking:** jdiego/atlas#74
 **Approved-by:** Diego Saraiva
