@@ -1,11 +1,12 @@
 # SPEC-0016 — Use Atlas with SQLite
 
-**Status:** Approved
+**Status:** In delivery
 **Date:** 2026-12-29
 **Areas:** data-mapper, queries, async-runtime, build
 **Components:** include/atlas/runtime, include/atlas/query, include/atlas/schema, include/atlas/postgres, include/atlas/pg, CMakeLists.txt, cmake, .github/workflows, README.md
 **Related:** SPEC-0002, SPEC-0004, SPEC-0005, SPEC-0006, SPEC-0007, SPEC-0008, SPEC-0009, SPEC-0010, SPEC-0012, SPEC-0013, SPEC-0014, SPEC-0015
 **Supersedes:** None
+**Tracking:** jdiego/atlas#117
 **Approved-by:** Diego Saraiva
 
 ---
